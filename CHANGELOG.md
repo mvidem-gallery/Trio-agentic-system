@@ -30,5 +30,8 @@ First version of Trio as a Claude Code plugin, built from the Trio v4 spec (Clau
 - Auto-memory off per process: `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
 - Skill frontmatter `model:` applies to the turn the skill runs in; skills can read `${CLAUDE_SESSION_ID}`.
 - Hook commands run in Git Bash on Windows when it is installed.
+- Live run (headless `claude -p --agent trio:backend --permission-mode bypassPermissions --plugin-dir`): plugin hooks
+  fire in headless runs and `PreToolUse` exit 2 still blocks under `bypassPermissions` (ownership and shell guards both
+  blocked); the worker committed as `trio-backend`, landed through `merge.py land` and wrote a valid `exit.json`.
 - `CLAUDE_CODE_SIMPLE` (set by some hosts) means `--bare`, which skips plugin hooks, so the dispatcher strips it and
   other host session variables from workers.
