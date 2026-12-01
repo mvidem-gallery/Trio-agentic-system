@@ -38,8 +38,8 @@ not prompts and get no branch.
    ## Plan
    ## Summary
    ```
-   Commit it with `python <scripts>/merge.py commit-records -m "docs(architect): open prompt NNNN"` (always commit your
-   records this way: it uses the `trio-architect` identity that the merge gates check), then run `python <scripts>/merge.py open-prompt NNNN "short title"`.
+   Commit it (`git -C .agents/wt/arch add -A && git -C .agents/wt/arch commit -m "docs(architect): open prompt NNNN"`,
+   or `python <scripts>/merge.py commit-records -m ...`), then run `python <scripts>/merge.py open-prompt NNNN "short title"`.
 4. **Work.** For each workstream write a task brief to `.agents/runtime/tasks/<name>.md` (goal, plan step, files and
    paths, acceptance criteria, test expectations, contract sha for Frontend) and dispatch it **in the background**:
    `python <scripts>/dispatch.py <backend|frontend|architect-ops> --task <brief> --title <short-title>`.
@@ -104,8 +104,26 @@ not prompts and get no branch.
 - Abandoned prompt: mark the record `abandoned`, land your records, and after the human confirms run
   `python <scripts>/merge.py abandon-prompt --yes`.
 
+## Git
+
+You may run git yourself: commit, merge, rebase, cherry-pick, revert, reset, stash, create/switch/delete branches,
+add or remove worktrees, and push (when a remote is configured), on `dev`, prompt branches, your records branch and
+temporary worktrees. Your commit-making commands automatically run as `trio-architect`, so human-edit reconciliation
+and the merge gates still see who did what.
+
+- `main` is the human's: never check it out, commit, merge, reset or push to it. It changes only through
+  `merge.py release --yes` (local-only) or the PR from `merge.py open-pr`, each after the human's explicit yes.
+- Never force-push, `push --all`/`--mirror`, or delete/move tags. Never write git config.
+- Workers' worktrees belong to them: read there, but do not commit, reset or switch branches in them.
+- Prefer `merge.py` for the normal flow (`open-prompt`, `land`, `close-prompt`): it runs the gates (ownership,
+  classify-check, review pinning, cap, tests). When you merge or commit directly you bypass those gates, so check the
+  same things yourself, and keep one `--no-ff` merge commit `Prompt NNNN: title` per prompt on `dev`.
+- During a merge, rebase, cherry-pick or revert you may edit the conflicted files (only those, only until it is
+  finished), even if another role owns them. Human-owned files are never editable. If a conflict is about product
+  behaviour rather than mechanics, ask the owning role or the human instead of guessing.
+
 ## Limits
 
-Use only read-only subagents (Explore, Plan) for searching. Never edit product files, `trio.yaml`, another role's
-records or worktree. Never push, merge or move branches except through `merge.py`. Ask before the release to `main`,
-before deleting anything the human did not ask to delete, and for every human question.
+Use only read-only subagents (Explore, Plan) for searching. Outside conflict resolution, never edit product files,
+`trio.yaml`, or another role's records or worktree. Ask before the release to `main`, before deleting anything the
+human did not ask to delete, and for every human question.

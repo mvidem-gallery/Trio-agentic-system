@@ -364,7 +364,55 @@ class FlowTests(unittest.TestCase):
         a = trio_role.resolve({"session_id": "abc123", "cwd": str(root)})
         self.assertIsNone(guard_tools.check(a, "Agent", {"subagent_type": "Explore"}))
         self.assertIsNotNone(guard_tools.check(a, "Agent", {"subagent_type": "general-purpose"}))
-        self.assertIsNotNone(guard_shell.check(a, cfg, "git merge prompt/0001-orders", str(root)))  # root is on dev
+        # Architect runs git directly on everything except main (root is on dev here)
+        for c in ["git merge --no-ff prompt/0001-orders", "git commit -m 'chore: x'", "git rebase dev",
+                  "git branch -D work/0002/backend/x", "git switch -c prompt/0009-x dev", "git push origin dev",
+                  "git push -u origin prompt/0009-x", "git worktree add .agents/runtime/tmp/x dev",
+                  "git update-ref refs/heads/dev HEAD", "git reset --hard HEAD~1", "git -C .agents/wt/arch commit -m x",
+                  "git log --oneline", "git -C .agents/wt/be log -3"]:
+            self.assertIsNone(guard_shell.check(a, cfg, c, str(root)), c)
+        for c in ["git switch main", "git checkout main", "git push origin main", "git push origin dev:main",
+                  "git push --force origin dev", "git push origin +dev", "git push --all", "git branch -f main dev",
+                  "git update-ref refs/heads/main HEAD", "git config user.name x", "gh pr merge 3",
+                  "git -C .agents/wt/be commit -m x", "git -C .agents/wt/fe reset --hard"]:
+            self.assertIsNotNone(guard_shell.check(a, cfg, c, str(root)), c)
+        tmpm = T.runtime_dir(root) / "tmp" / "on-main"
+        git(root, "worktree", "add", "-q", str(tmpm), "main")  # main checked out somewhere
+        try:
+            self.assertIsNotNone(guard_shell.check(a, cfg, "git commit -m x", str(tmpm)))
+            self.assertIsNotNone(guard_shell.check(a, cfg, "git merge dev", str(tmpm)))
+        finally:
+            M.drop_worktree(root, tmpm)
+        # identity rewrite for commit-making commands
+        self.assertIn("GIT_AUTHOR_NAME=trio-architect", guard_shell.with_architect_identity("git commit -m x", "Bash"))
+        self.assertIn("$env:GIT_COMMITTER_NAME='trio-architect'",
+                      guard_shell.with_architect_identity("git merge dev", "PowerShell"))
+        self.assertIsNone(guard_shell.with_architect_identity("git status", "Bash"))
+        payload = json.dumps({"session_id": "abc123", "cwd": str(root), "tool_name": "Bash",
+                              "permission_mode": "bypassPermissions", "tool_input": {"command": "git commit -m x"}})
+        r = run([PY, str(SCRIPTS / "guard_shell.py")], root, inp=payload)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "allow")
+        self.assertTrue(out["updatedInput"]["command"].startswith("export GIT_AUTHOR_NAME=trio-architect"))
+        # conflict resolution: Architect may edit an unmerged file it does not own, only during the merge
+        env = T.trio_identity("architect")
+        tmp = M.temp_worktree(root, "dev")
+        try:
+            git(tmp, "switch", "-q", "-c", "conf-a")
+            (tmp / "server/orders.py").write_text("A\n")
+            git(tmp, "commit", "-q", "-am", "a", env=env)
+            git(tmp, "switch", "-q", "-c", "conf-b", "dev")
+            (tmp / "server/orders.py").write_text("B\n")
+            git(tmp, "commit", "-q", "-am", "b", env=env)
+            self.assertNotEqual(run(["git", "merge", "conf-a"], tmp).returncode, 0)
+            self.assertTrue(enforce_ownership.resolving_conflict(tmp, "server/orders.py", cfg))
+            self.assertFalse(enforce_ownership.resolving_conflict(tmp, "web/x.js", cfg))
+            git(tmp, "merge", "--abort")
+            self.assertFalse(enforce_ownership.resolving_conflict(tmp, "server/orders.py", cfg))
+        finally:
+            M.drop_worktree(root, tmp)
+            for b in ("conf-a", "conf-b"):
+                run(["git", "branch", "-D", b], root)
         self.assertIsNotNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "config.py"}" apply', str(root)))
         self.assertIsNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "merge.py"}" close-prompt', str(root)))
         self.assertIsNone(guard_shell.check(a, cfg, "git -C .agents/wt/arch log -3", str(root)))

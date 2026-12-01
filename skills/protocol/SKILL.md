@@ -36,14 +36,16 @@ writes to paths you do not own, writes outside your worktree, and human-owned pa
 
 ```
 main  ← human only (PR or local merge on the human's yes)
- └ dev  ← one --no-ff merge per finished prompt (merge.py close-prompt)
-    └ prompt/NNNN-title  ← fast-forwarded only by merge.py land
+ └ dev  ← one --no-ff merge per finished prompt (Architect)
+    └ prompt/NNNN-title  ← workers land through merge.py land; Architect may also merge directly
        └ work/NNNN/<role>/<short-title>  ← that role only, in its own worktree
 ```
 
 - Workers work only in their worktree (`.agents/wt/<be|fe|ops>`) on the work branch the dispatcher checked out.
-- Never check out, commit to, merge into, rebase, reset or push `main`, `dev` or a prompt branch. Never force-push.
-  `merge.py` does every merge and push.
+- Workers never check out, commit to, merge into, rebase, reset or push `main`, `dev` or a prompt branch;
+  `merge.py land` does that for them.
+- Architect may run git directly on `dev`, prompt branches and its own records branch (commit, merge, rebase,
+  branch, worktree, push). Nobody but the human touches `main`, and nobody force-pushes.
 - Commit format: `<type>(<scope>): <summary>`, type ∈ feat | fix | refactor | test | docs | chore. Every completed step
   ends with a commit. The dispatcher sets your git identity (`trio-<role>`); do not change it.
 

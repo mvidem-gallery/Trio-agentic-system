@@ -6,6 +6,7 @@ wrapped in `powershell -Command`, `pwsh -c` and `cmd /c`, and Windows paths.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -129,6 +130,11 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
         if not args:
             continue
         sub, rest = args[0], args[1:]
+        if role == "architect":
+            reason = _architect_git(cfg, root, gcwd, sub, rest)
+            if reason:
+                return reason
+            continue
         if sub == "push":
             return "pushes are done only by merge.py (and only when a remote is configured)."
         if sub == "update-ref" or (sub == "symbolic-ref" and len([a for a in rest if not a.startswith("-")]) >= 2):
@@ -250,6 +256,91 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
     return None
 
 
+GIT_WRITES = {"commit", "merge", "rebase", "reset", "pull", "cherry-pick", "revert", "am", "stash", "restore",
+              "checkout", "switch", "clean", "rm", "mv", "add", "apply", "tag", "notes"}
+BAD_CONFIG_OPTS = {"--global", "--system", "--unset", "--unset-all", "--add", "--replace-all", "--rename-section",
+                   "--remove-section", "-e", "--edit", "set", "unset", "--file", "-f"}
+
+
+def _architect_git(cfg, root, gcwd, sub, rest) -> str | None:
+    """Architect may run git directly (commit, merge, rebase, branch, worktree, push, ...) on every branch
+    except the release branch, which changes only on the human's yes (merge.py release / open-pr)."""
+    main_b = cfg["git"]["main_branch"].lower()
+    main_refs = {main_b, f"refs/heads/{main_b}", f"origin/{main_b}"}
+
+    def names_main(tokens) -> bool:
+        for t in tokens:
+            t = t.strip("'\"").lstrip("+")
+            for part in t.split(":"):
+                if part in main_refs or part.endswith(f"/{main_b}") and part.startswith("refs/heads"):
+                    return True
+        return False
+
+    # roles' worktrees belong to the roles: Architect only reads there
+    wt_root = Path(root) / cfg["worktrees"]["root"]
+    arch = T.worktree_path(root, cfg, "architect")
+    if sub in GIT_WRITES and T.is_within(gcwd, wt_root) and not T.is_within(gcwd, arch):
+        return "Architect does not change git state in a worker's worktree; dispatch that role instead."
+    if sub == "push":
+        if any(a in ("-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all", "--prune")
+               or a.startswith("--force") for a in rest) or any(a.startswith("+") for a in rest):
+            return "force pushes (and --all/--mirror/--prune) are never allowed."
+        positional = [a for a in rest if not a.startswith("-")]
+        if names_main(positional[1:]) or (len(positional) <= 1 and (T.current_branch(gcwd) or "").lower() == main_b):
+            return f"pushing to {main_b} is the human's decision (merge.py open-pr / release after their yes)."
+        return None
+    if sub == "update-ref":
+        if names_main(rest) or any(main_b == a.rsplit("/", 1)[-1] for a in rest if a.startswith("refs/heads/")):
+            return f"{main_b} moves only on the human's yes (merge.py release)."
+        return None
+    if sub == "config":
+        if any(a in BAD_CONFIG_OPTS for a in rest):
+            return "git config writes are not allowed (Trio passes settings per process and never edits .git/config)."
+        positional = [a for a in rest if not a.startswith("-")]
+        if len(positional) >= 2 and not any(a in ("--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list") for a in rest):
+            return "git config writes are not allowed (Trio passes settings per process and never edits .git/config)."
+        return None
+    if sub in ("switch", "checkout"):
+        names = [a for a in rest if not a.startswith("-") and a != "--"]
+        if "--" not in rest and names_main(names[:1] + [a for i, a in enumerate(rest) if i and rest[i - 1] in ("-b", "-B", "-c", "-C")]):
+            return f"Architect never checks out {main_b}; the human's hotfixes there are synced into dev at /trio:start."
+    if sub == "branch":
+        mod = any(a in ("-f", "--force", "-d", "--delete", "-m", "--move", "-c", "--copy", "-u", "--set-upstream-to")
+                  or a.startswith("--set-upstream") for a in rest)
+        if mod and names_main([a for a in rest if not a.startswith("-")]):
+            return f"{main_b} changes only on the human's yes."
+    if sub == "tag" and any(a in ("-d", "--delete", "-f", "--force") for a in rest):
+        return "deleting or moving tags is not allowed."
+    if sub in ("commit", "merge", "rebase", "reset", "pull", "cherry-pick", "revert", "am", "stash"):
+        if sub == "rebase" and any(a in ("--abort", "--continue", "--skip", "--quit") for a in rest):
+            return None
+        if sub == "merge" and any(a in ("--abort", "--quit") for a in rest):
+            return None
+        br = (T.current_branch(gcwd) or "").lower()
+        if br == main_b:
+            return (f"git {sub} on {main_b} is not allowed: {main_b} changes only on the human's yes "
+                    "(merge.py release for local-only projects, a PR with a remote).")
+    return None
+
+
+ARCH_ID = {"GIT_AUTHOR_NAME": "trio-architect", "GIT_AUTHOR_EMAIL": "trio-architect@trio.local",
+           "GIT_COMMITTER_NAME": "trio-architect", "GIT_COMMITTER_EMAIL": "trio-architect@trio.local"}
+COMMIT_MAKING = re.compile(r"\bgit(\.exe)?\b(\s+-[cC]\s+\S+)*\s+(commit|merge|rebase|cherry-pick|revert|am|pull|stash|tag)\b",
+                           re.I)
+
+
+def with_architect_identity(command: str, tool_name: str) -> str | None:
+    """Prefix commit-making git commands so Architect's commits carry the trio-architect identity.
+    Returns the new command, or None if nothing needs to change."""
+    if not COMMIT_MAKING.search(command) or "trio-architect" in command:
+        return None
+    if tool_name == "PowerShell":
+        pre = "; ".join(f"$env:{k}='{v}'" for k, v in ARCH_ID.items())
+        return f"{pre}; {command}"
+    pre = "export " + " ".join(f"{k}={v}" for k, v in ARCH_ID.items())
+    return f"{pre}; {command}"
+
+
 def _write_targets(command: str) -> list[str]:
     out = []
     for m in re.finditer(r"(?<![<>=&\d-])\d?>{1,2}\s*(\"[^\"]+\"|'[^']+'|[^\s;&|)]+)", command):
@@ -294,6 +385,19 @@ def main():
     reason = check(who, cfg, command, data.get("cwd"))
     if reason:
         T.block(reason)
+    if who.role == "architect":
+        new = with_architect_identity(command, data.get("tool_name") or "Bash")
+        if new:
+            tool_input = dict(data.get("tool_input") or {})
+            tool_input["command"] = new
+            # A decision is needed to pass updatedInput. "allow" only in bypassPermissions, where nothing
+            # prompts anyway; in every other mode (auto included) the human sees and approves the rewrite.
+            automatic = data.get("permission_mode") == "bypassPermissions"
+            sys.stdout.write(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow" if automatic else "ask",
+                "permissionDecisionReason": "Trio: Architect's commits use the trio-architect identity",
+                "updatedInput": tool_input}}))
     return 0
 
 

@@ -1,6 +1,6 @@
 {
   "name": "trio",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Trio: a three-agent development system (Architect, Backend, Frontend + architect-ops) that keeps all project state in .agents/ with single-writer ownership, prompt branches and gated merges.",
   "author": { "name": "mvidem-gallery" },
   "repository": "https://github.com/mvidem-gallery/Trio-agentic-system",

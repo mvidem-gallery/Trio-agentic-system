@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.1.0 (2026-12-01): Architect runs git directly
+
+- Architect may now commit, merge, rebase, cherry-pick, revert, reset, stash, create/switch/delete branches, manage
+  worktrees and push (non-force) on `dev`, prompt branches, its records branch and temporary worktrees.
+- Still blocked for Architect: anything that changes `main` (checkout, commit, merge, reset, push, branch or ref moves),
+  force pushes and `push --all`/`--mirror`, tag deletion, git config writes, git state changes inside workers'
+  worktrees, `gh pr merge` and PR approvals. `main` still changes only via `merge.py release --yes` or the PR, after
+  the human's yes.
+- Architect's commit-making git commands are rewritten by the shell hook (`updatedInput`) to run as
+  `trio-architect`, so reconciliation and the merge gates keep telling Trio commits from human ones. In
+  `bypassPermissions` the hook allows the rewritten command; in other modes it asks the human.
+- During a merge, rebase, cherry-pick or revert, Architect may edit the conflicted files (only those, only while it is
+  in progress), even when another role owns them. Human-owned files stay blocked.
+- Trade-off: direct merges by Architect skip `merge.py`'s local gates (ownership, classify-check, review pinning,
+  cap, tests). The role prompt tells Architect to prefer `merge.py` and to check the same things when it merges itself.
+- Verified live (Claude Code 2.1.325, headless, `bypassPermissions`): the rewritten commit was authored by
+  `trio-architect`, and `git switch main` was blocked.
+
 ## 4.0.0 (2026-12-01): first Claude Code release (v1 scope)
 
 First version of Trio as a Claude Code plugin, built from the Trio v4 spec (Claude Code edition).

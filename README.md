@@ -26,6 +26,9 @@ main  ← you only (a PR, or a local merge on your yes)
   asks "Merge `dev` into `main`?" and merges on your yes; with a GitHub remote it offers to open the `dev` → `main` PR.
   Merging into `main` is always your decision.
 - Hotfixes you commit on `main` are merged into `dev` automatically at the next `/trio:start`.
+- Architect can run git itself (commit, merge, rebase, branches, worktrees, push) on everything except `main`. Its
+  commits run as `trio-architect` automatically, and during a merge it may edit the conflicted files. `merge.py` stays
+  the gated path for workers and the normal prompt flow.
 - Workers run fully automatically (`bypassPermissions`). Plugin hooks are the local guard: they block writes outside a
   role's paths or worktree, git operations on protected branches, force pushes, PR merges, global installs, network
   tools and paths outside the project. Hooks are an early warning, not a wall; CI becomes the binding gate in phase 2.

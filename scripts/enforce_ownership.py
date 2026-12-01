@@ -16,6 +16,23 @@ import trio_lib as T  # noqa: E402
 import trio_role  # noqa: E402
 
 
+def resolving_conflict(tree, rel: str, cfg) -> bool:
+    """True while a merge, rebase, cherry-pick or revert in `tree` has `rel` unmerged (Architect may then
+    edit it to resolve the conflict, even if another role owns it; human-owned files stay off limits)."""
+    if not rel or T.owner_of(cfg, rel) == "human":
+        return False
+    in_progress = False
+    for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"):
+        p = T.git_out(tree, "rev-parse", "--git-path", marker, check=False)
+        if p and (Path(tree) / p if not Path(p).is_absolute() else Path(p)).exists():
+            in_progress = True
+            break
+    if not in_progress:
+        return False
+    unmerged = T.git_out(tree, "diff", "--name-only", "--diff-filter=U", check=False).splitlines()
+    return rel.lower() in {u.replace("\\", "/").lower() for u in unmerged}
+
+
 def check(who, cfg, target: str) -> str | None:
     """Return a reason string if the write must be blocked, else None."""
     role = who.role
@@ -47,6 +64,12 @@ def check(who, cfg, target: str) -> str | None:
 
     if role == "architect":
         arch = T.worktree_path(root, cfg, "architect")
+        wt_root = Path(root) / cfg["worktrees"]["root"]
+        for tree in (arch, root):
+            if T.is_within(tgt, tree) and (tree == arch or not T.is_within(tgt, wt_root)):
+                if resolving_conflict(tree, T.rel_posix(tgt, tree), cfg):
+                    return None
+                break
         if T.is_within(tgt, arch):
             return judge_in_tree(arch)
         if T.is_within(tgt, T.agents_dir(root) / "runtime"):
