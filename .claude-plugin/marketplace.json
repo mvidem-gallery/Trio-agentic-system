@@ -1,0 +1,11 @@
+{
+  "name": "trio-agentic-system",
+  "owner": { "name": "mvidem-gallery" },
+  "plugins": [
+    {
+      "name": "trio",
+      "source": "./",
+      "description": "Trio three-agent development system for Claude Code."
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Trio review verdicts (.agents/architect/reviews.yaml)",
+  "type": "object",
+  "required": ["reviews"],
+  "properties": {
+    "approved_contract_sha": { "type": ["string", "null"] },
+    "reviews": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["verdict"],
+        "properties": {
+          "verdict": { "type": "string", "enum": ["reviewed-ok", "reviewed-flagged"] },
+          "commit_sha": { "type": ["string", "null"] },
+          "patch_id": { "type": ["string", "null"] },
+          "notes": { "type": ["string", "null"] },
+          "date": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

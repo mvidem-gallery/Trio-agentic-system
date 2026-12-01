@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Trio configuration (.agents/trio.yaml)",
+  "type": "object",
+  "required": ["schema_version", "git", "ownership"],
+  "properties": {
+    "schema_version": { "type": "integer", "minimum": 1 },
+    "plugin_min_version": { "type": "string" },
+    "git": {
+      "type": "object",
+      "required": ["main_branch", "dev_branch"],
+      "properties": {
+        "main_branch": { "type": "string", "minLength": 1 },
+        "dev_branch": { "type": "string", "minLength": 1 },
+        "prompt_prefix": { "type": "string", "pattern": "/$" },
+        "work_prefix": { "type": "string", "pattern": "/$" },
+        "prompt_merge": { "type": "string", "enum": ["no-ff"] },
+        "remote": { "type": ["string", "null"] },
+        "autocrlf": { "type": ["string", "boolean"] }
+      }
+    },
+    "models": { "type": "object", "additionalProperties": { "type": "string" } },
+    "worktrees": {
+      "type": "object",
+      "properties": {
+        "root": { "type": "string", "pattern": "^[.]agents/" },
+        "names": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^[a-z0-9-]{1,12}$" } }
+      }
+    },
+    "ownership": {
+      "type": "object",
+      "required": ["human", "architect", "backend", "frontend", "architect-ops"],
+      "additionalProperties": { "type": ["array", "null"], "items": { "type": "string" } }
+    },
+    "paths": { "type": "object", "additionalProperties": { "type": ["string", "null"] } },
+    "commands": { "type": "object", "additionalProperties": { "type": ["string", "null"] } },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "unreviewed_cap": { "type": "integer", "minimum": 0 },
+        "big_lines": { "type": "integer", "minimum": 1 },
+        "big_files": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "dispatch": { "type": "object", "properties": { "timeout_minutes": { "type": "integer", "minimum": 1 } } }
+  }
+}

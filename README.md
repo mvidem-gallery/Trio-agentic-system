@@ -1,0 +1,98 @@
+# Trio for Claude Code
+
+Trio is a three-agent development system that runs inside Claude Code: an **Architect** (your interactive session),
+plus **Backend**, **Frontend** and a scoped **architect-ops** worker that run as separate headless Claude Code
+processes. All durable state lives in tracked files, every path has exactly one writer, and all of Trio's files in your
+project live in a single `.agents/` folder.
+
+This repository is the plugin. It holds all the logic: role prompts, hooks, guardrail scripts, schemas and templates.
+Your projects hold only data.
+
+## How it works
+
+```
+main  ← you only (a PR, or a local merge on your yes)
+ └ dev  ← one --no-ff merge commit per finished prompt
+    └ prompt/NNNN-title  ← one branch per development prompt; prompts run one at a time from a queue
+       └ work/NNNN/<role>/<task>  ← each role in its own worktree under .agents/wt/
+```
+
+- You give Architect a development prompt. Architect plans it with you, opens `prompt/NNNN-*` from `dev`, and
+  dispatches workers in the background. Each worker works in its own worktree on its own branch.
+- Work lands in the prompt branch only through `merge.py`, which checks path ownership, auto-promotes risky changes
+  to `big`, enforces the review gate (big changes need a `reviewed-ok` pinned to a patch-id) and the unreviewed cap,
+  and runs the role's tests.
+- A finished prompt merges into `dev` as one merge commit. Architect then offers the release: in local-only projects it
+  asks "Merge `dev` into `main`?" and merges on your yes; with a GitHub remote it offers to open the `dev` → `main` PR.
+  Merging into `main` is always your decision.
+- Hotfixes you commit on `main` are merged into `dev` automatically at the next `/trio:start`.
+- Workers run fully automatically (`bypassPermissions`). Plugin hooks are the local guard: they block writes outside a
+  role's paths or worktree, git operations on protected branches, force pushes, PR merges, global installs, network
+  tools and paths outside the project. Hooks are an early warning, not a wall; CI becomes the binding gate in phase 2.
+
+## Requirements (Windows first)
+
+- Git for Windows (Claude Code runs Bash commands in Git Bash)
+- Python 3.9+ from python.org (`python` must be on PATH; scripts use the standard library only)
+- Claude Code CLI, **signed in** (`claude auth login`). Workers are separate CLI processes and cannot use the Claude
+  desktop app's sign-in. If `claude` is not on PATH, Trio finds the desktop app's bundled CLI, or set `TRIO_CLAUDE_BIN`.
+- Recommended: Windows long paths enabled (`/trio:init` checks and tells you how)
+
+Run the Architect session from a terminal (`claude` in the project folder). Use the automatic permission mode so
+dispatching and merging don't stop for approval: `claude --permission-mode bypassPermissions`.
+
+## Install
+
+```
+/plugin marketplace add mvidem-gallery/Trio-agentic-system
+/plugin install trio@trio-agentic-system
+```
+
+For development, load it straight from a checkout: `claude --plugin-dir C:\path\to\trio`.
+
+## Commands
+
+| Command | What it does |
+| :-- | :-- |
+| `/trio:init` | Creates `.agents/` (config, role folders, nested `.gitignore`), the `dev` branch and one worktree per role. Checks prerequisites, scans build tools that could look inside `.agents/`. Touches nothing outside `.agents/`. |
+| `/trio:start` | Makes the current session Architect: preflight, migrations, crash recovery, `main` → `dev` sync, digests, human-edit reconciliation, then the Architect routine. |
+| `/trio:status` | Read-only overview: versions, open prompt, queue, `dev` vs `main`, worker runs, review backlog, disputes, questions. |
+| `/trio:delete` | Removes Trio from the project (optionally moving the API contract to a product path first). Never touches `main`. |
+
+## Layout
+
+```
+.claude-plugin/plugin.json      manifest (+ marketplace.json for installing from this repo)
+agents/                         architect, backend, frontend, architect-ops role prompts
+skills/                         init, start, status, delete, protocol (shared rules, not a command)
+hooks/hooks.json                SessionStart, PreToolUse (ownership, shell, tools), Stop (exit check)
+scripts/                        all logic, Python standard library only
+  trio_lib.py  trio_role.py     shared helpers (mini YAML, schema validation, git), role resolution
+  enforce_ownership.py  guard_shell.py  guard_tools.py  validate_exit.py  session_context.py   hooks
+  dispatch.py                   starts a worker as its own headless claude process
+  merge.py                      open-prompt, land, close-prompt, sync-main, release, open-pr, ...
+  build_digests.py  patch_id.py  migrate.py  scan_tools.py  config.py  queue_cmd.py
+  init_project.py  start.py  status.py  delete_project.py
+schemas/                        trio.yaml, exit.json, changes.yaml, reviews.yaml
+templates/agents/               the .agents/ skeleton /trio:init copies
+templates/ci/trio.yml           phase-2 CI stub (not used in v1)
+tests/                          python -m unittest discover -s tests
+```
+
+## Scope of v1
+
+In: the full local loop (init, start, status, delete; worktrees; dispatcher; hooks; local digests; prompt branches,
+queue and `--no-ff` merges into `dev`; release offer; local gates in `merge.py`; all record formats).
+
+Out (later phases): commit signing, CI checks and the CI stub, CI codegen, automatic E2E, commit-message footers.
+
+## Development
+
+```
+python -m unittest discover -s tests -v
+```
+
+The tests build a throwaway repository and run the whole flow (init, prompt, landing with every gate, close, release,
+hotfix sync) plus the shell and ownership guards. They do not call Claude.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed between versions.

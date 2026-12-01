@@ -1,0 +1,191 @@
+"""trio.yaml rendering and the human-gated way to change it.
+
+No role can edit .agents/trio.yaml (spec §2.5). Architect proposes a change:
+    python config.py propose --json <file-with-changes>      (writes .agents/runtime/trio.yaml.proposed)
+    python config.py diff
+and the human applies it in their own shell, or in Claude Code with a leading `!`:
+    python config.py apply
+which validates it, writes .agents/trio.yaml and commits it on dev as the human.
+
+The JSON file is merged into the current config; lists replace lists. Example:
+    {"ownership": {"backend": [".agents/backend/**", ".agents/contracts/**", "server/**"]},
+     "paths": {"api_client": "packages/api-client"},
+     "commands": {"backend_test": "npm --prefix server test"}}
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import difflib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import trio_lib as T  # noqa: E402
+
+BASE_OWNERSHIP = {
+    "human": [".agents/trio.yaml", ".agents/security/**", ".agents/ci/**", ".github/workflows/trio.yml"],
+    "architect": [".agents/architect/**"],
+    "backend": [".agents/backend/**", ".agents/contracts/**"],
+    "frontend": [".agents/frontend/**"],
+    "architect-ops": [".agents/ops/**"],
+}
+
+HEADER = """# Trio configuration. Writer: the human ONLY. No role can edit this file.
+# Change it by hand, or apply an Architect proposal with:  python <trio>/scripts/config.py apply
+"""
+
+
+def default_config(main="main", dev="dev", remote="none") -> dict:
+    return {
+        "schema_version": T.SCHEMA_VERSION,
+        "plugin_min_version": T.plugin_version(),
+        "git": {"main_branch": main, "dev_branch": dev, "prompt_prefix": "prompt/", "work_prefix": "work/",
+                "prompt_merge": "no-ff", "remote": remote, "autocrlf": "false"},
+        "models": {"architect": "opus", "backend": "sonnet", "frontend": "sonnet", "architect-ops": "sonnet"},
+        "worktrees": {"root": ".agents/wt", "names": dict(T.DEFAULT_WT_NAMES)},
+        "ownership": copy.deepcopy(BASE_OWNERSHIP),
+        "paths": {"contract": ".agents/contracts/openapi.yaml", "api_client": None, "e2e": None, "contract_tests": None},
+        "commands": {"backend_test": None, "frontend_test": None, "ops_test": None, "e2e": None},
+        "limits": {"unreviewed_cap": 3, "big_lines": 250, "big_files": 8},
+        "dispatch": {"timeout_minutes": 60},
+    }
+
+
+COMMENTS = {
+    "git": "# main: release branch (only the human merges into it). dev: every Trio change lands here first.\n"
+           "# remote: none = local-only (D8). Set e.g. origin to enable pushes, PR offers and CI.\n",
+    "models": "# Overrides the agent frontmatter defaults.\n",
+    "worktrees": "# One worktree per role, inside .agents/ (D6). Short names keep Windows paths short.\n",
+    "ownership": "# Globs relative to the repo root; first match wins, in this order.\n"
+                 "# Product paths are added once the plan's folder structure is approved.\n",
+    "paths": "# Product artifacts Trio needs to know about (the contract is the one Trio file products read).\n",
+    "commands": "# What 'tests pass' means per role. Leave null if the role has no tests yet.\n",
+    "limits": "# Review backpressure and auto-promotion thresholds.\n",
+}
+
+
+def render(cfg: dict) -> str:
+    out = [HEADER]
+    order = ["schema_version", "plugin_min_version", "git", "models", "worktrees", "ownership", "paths", "commands",
+             "limits", "dispatch"]
+    keys = order + [k for k in cfg if k not in order]
+    for k in keys:
+        if k not in cfg:
+            continue
+        if k in COMMENTS:
+            out.append("\n" + COMMENTS[k])
+        out.append(T.yaml_dump({k: cfg[k]}))
+    return "".join(out)
+
+
+def deep_merge(base: dict, extra: dict) -> dict:
+    res = copy.deepcopy(base)
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(res.get(k), dict):
+            res[k] = deep_merge(res[k], v)
+        else:
+            res[k] = v
+    return res
+
+
+def check(cfg: dict) -> list[str]:
+    errs = T.validate(cfg, T.load_schema("trio"))
+    own = cfg.get("ownership") or {}
+    for must in BASE_OWNERSHIP["human"]:
+        if must not in (own.get("human") or []):
+            errs.append(f"ownership.human must keep {must}")
+    for role, globs in own.items():
+        if role == "human":
+            continue
+        for g in globs or []:
+            if T.owner_of({"ownership": {"human": own.get("human")}}, g.replace("**", "x").replace("*", "x")) == "human":
+                errs.append(f"{role} may not own a human path ({g})")
+    return errs
+
+
+def proposed_path(root) -> Path:
+    return T.runtime_dir(root) / "trio.yaml.proposed"
+
+
+def commit_config_on_dev(root, cfg_text: str, message: str):
+    dev = (T.yaml_load(cfg_text) or {}).get("git", {}).get("dev_branch", "dev")
+    loc = T.checked_out_at(root, dev)
+    if loc:
+        T.write_text((Path(loc) / ".agents" / "trio.yaml"), cfg_text)
+        T.git(loc, "add", ".agents/trio.yaml")
+        T.git(loc, "commit", "-m", message, "--", ".agents/trio.yaml")
+        return
+    import merge as M
+    old = T.rev(root, dev)
+    tmp = M.temp_worktree(root, dev)
+    try:
+        T.write_text((tmp / ".agents" / "trio.yaml"), cfg_text)
+        T.git(tmp, "add", ".agents/trio.yaml")
+        T.git(tmp, "commit", "-m", message)
+        T.git(root, "update-ref", f"refs/heads/{dev}", T.git_out(tmp, "rev-parse", "HEAD"), old)
+    finally:
+        M.drop_worktree(root, tmp)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("propose")
+    p.add_argument("--json", required=True)
+    p.add_argument("--reason", default="")
+    sp.add_parser("diff")
+    p = sp.add_parser("apply")
+    p.add_argument("--message", default="chore(trio): update trio.yaml")
+    sp.add_parser("validate")
+    a = ap.parse_args()
+    root = T.find_project_root()
+    if not root:
+        print("not inside a Trio project", file=sys.stderr)
+        return 1
+    cur_text = (T.agents_dir(root) / "trio.yaml").read_text("utf-8") if (T.agents_dir(root) / "trio.yaml").exists() \
+        else T.show_file(root, "dev", ".agents/trio.yaml") or ""
+    cur = T.yaml_load(cur_text) or {}
+    if a.cmd == "validate":
+        errs = check(T.with_defaults(cur))
+        print("\n".join(errs) or "trio.yaml is valid")
+        return 1 if errs else 0
+    if a.cmd == "propose":
+        extra = json.loads(Path(a.json).read_text("utf-8"))
+        new = deep_merge(cur, extra)
+        errs = check(T.with_defaults(copy.deepcopy(new)))
+        if errs:
+            print("proposal rejected:\n- " + "\n- ".join(errs), file=sys.stderr)
+            return 1
+        text = render(new)
+        T.write_text(proposed_path(root), text)
+        print("".join(difflib.unified_diff(cur_text.splitlines(True), text.splitlines(True), "trio.yaml", "proposed")))
+        print(f"\nProposed config written to {proposed_path(root)}.\nThe human applies it with:\n"
+              f'  ! python "{Path(__file__).resolve()}" apply')
+        return 0
+    pp = proposed_path(root)
+    if not pp.exists():
+        print("no proposal pending", file=sys.stderr)
+        return 1
+    text = pp.read_text("utf-8")
+    if a.cmd == "diff":
+        print("".join(difflib.unified_diff(cur_text.splitlines(True), text.splitlines(True), "trio.yaml", "proposed")))
+        return 0
+    if a.cmd == "apply":
+        import os
+        if os.environ.get("TRIO_ROLE"):
+            print("only the human applies trio.yaml changes", file=sys.stderr)
+            return 2
+        errs = check(T.with_defaults(T.yaml_load(text)))
+        if errs:
+            print("proposal invalid:\n- " + "\n- ".join(errs), file=sys.stderr)
+            return 1
+        commit_config_on_dev(root, text, a.message)
+        pp.unlink()
+        print("trio.yaml updated and committed on dev.")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

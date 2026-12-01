@@ -1,0 +1,4 @@
+# Trio local state (nested .gitignore: Trio never edits the root one)
+wt/
+runtime/
+queue.yaml

@@ -1,0 +1,17 @@
+# Trio CI stub (phase 2, not active in v1). Added by /trio:init --ci only when a GitHub remote exists.
+# It only calls the vendored checks in .agents/ci/.
+name: trio
+on:
+  push:
+    branches: ["prompt/**"]
+  pull_request:
+    branches: [main]
+jobs:
+  trio-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: python .agents/ci/check_ownership.py
+      - run: python .agents/ci/classify_check.py
+      - run: python .agents/ci/check_review_gate.py

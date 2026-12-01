@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Trio change register (.agents/<role>/changes.yaml)",
+  "type": "object",
+  "required": ["changes"],
+  "properties": {
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "class", "status", "summary"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^(be|fe|ops)-[0-9]{4,}$" },
+          "class": { "type": "string", "enum": ["big", "medium"] },
+          "branch": { "type": ["string", "null"] },
+          "commit": { "type": ["string", "null"] },
+          "status": { "type": "string", "enum": ["active", "merged", "reverted", "abandoned"] },
+          "summary": { "type": "string" },
+          "why_safe": { "type": ["string", "null"] },
+          "prompt": { "type": ["string", "integer", "null"] }
+        }
+      }
+    }
+  }
+}

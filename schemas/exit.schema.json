@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Trio worker exit signal (.agents/runtime/exit.json)",
+  "type": "object",
+  "required": ["role", "run_id", "state", "prompt_id", "branch", "summary"],
+  "properties": {
+    "role": { "type": "string", "enum": ["backend", "frontend", "architect-ops"] },
+    "run_id": { "type": "string", "minLength": 1 },
+    "state": { "type": "string", "enum": ["DONE", "AWAITING_REVIEW", "BLOCKED_HUMAN", "BLOCKED_DISPUTE", "FAILED"] },
+    "prompt_id": { "type": "string" },
+    "branch": { "type": "string" },
+    "head_sha": { "type": ["string", "null"] },
+    "change_ids": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string", "minLength": 1 },
+    "questions": { "type": "array", "items": { "type": "string" } },
+    "next": { "type": ["string", "null"] },
+    "synthetic": { "type": "boolean" }
+  }
+}

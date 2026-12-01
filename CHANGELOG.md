@@ -1,0 +1,34 @@
+# Changelog
+
+## 4.0.0 (2026-12-01): first Claude Code release (v1 scope)
+
+First version of Trio as a Claude Code plugin, built from the Trio v4 spec (Claude Code edition).
+
+- Plugin skeleton: manifest, four role agents (`architect`, `backend`, `frontend`, `architect-ops`), shared `protocol`
+  skill, `/trio:init`, `/trio:start`, `/trio:status`, `/trio:delete`.
+- Everything Trio keeps in a project lives under `.agents/`, including the API contract (`.agents/contracts/`).
+- Hooks: path ownership (`Write|Edit|MultiEdit|NotebookEdit`), shell guard (`Bash|PowerShell`), tool guard
+  (`Agent|Task|SendMessage`), Stop-time exit validation, SessionStart context injection. All hooks do nothing outside a
+  Trio project.
+- Workers run as separate headless `claude -p --agent trio:<role>` processes in their own worktrees under
+  `.agents/wt/`, with per-process git identity and settings, auto-memory off, and the whole process tree ended on exit.
+- Branch model: `main` ← `dev` ← `prompt/NNNN-*` ← `work/NNNN/<role>/*`; one prompt at a time with a queue;
+  `--no-ff` merge per prompt into `dev`; release offer (local merge on yes, or `dev` → `main` PR with a GitHub remote);
+  automatic `main` → `dev` sync for hotfixes.
+- Local gates in `merge.py`: ownership per commit, classify-check auto-promotion, big-change review gate pinned to a
+  path-filtered patch-id, unreviewed cap, role test commands.
+- Windows first: Python standard library only, `python` (not `python3`), case-insensitive path checks, LF writes,
+  consistent `core.autocrlf` in Trio's own checkouts, long paths on.
+
+### Verified against Claude Code 2.1.325
+
+- Plugin layout, `${CLAUDE_PLUGIN_ROOT}`, `hooks/hooks.json` with a top-level `hooks` key, exec-form hook commands.
+- Hook input fields and exit-code-2 blocking for `PreToolUse` and `Stop`; SessionStart `additionalContext`.
+- Subagent tool is `Agent` (formerly `Task`, both matched); `SendMessage`.
+- CLI flags: `-p`, `--agent <plugin>:<agent>`, `--model`, `--permission-mode bypassPermissions`,
+  `--output-format stream-json`, `--disallowedTools`, `--plugin-dir`.
+- Auto-memory off per process: `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
+- Skill frontmatter `model:` applies to the turn the skill runs in; skills can read `${CLAUDE_SESSION_ID}`.
+- Hook commands run in Git Bash on Windows when it is installed.
+- `CLAUDE_CODE_SIMPLE` (set by some hosts) means `--bare`, which skips plugin hooks, so the dispatcher strips it and
+  other host session variables from workers.
