@@ -1,6 +1,6 @@
 ---
 name: delete
-description: Remove Trio from this project without touching the product - optionally moves the API contract out of .agents/ first, deletes Trio's prompt/work branches and worktrees, and removes .agents/. Use when removing Trio from a project, or when cleaning up its branches and worktrees for good.
+description: Remove Trio from this project without touching the product - optionally moves the API contract out of .agents/ first, deletes the branches and worktrees Trio made, and removes .agents/. Use when removing Trio from a project, or when cleaning up its branches and worktrees for good.
 disable-model-invocation: true
 argument-hint: "[--archive] [--delete-dev]"
 ---
@@ -55,7 +55,7 @@ Use the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). 
 
 ```text
 🟡 **Important**: This deletes for good:
-1. Branches: prompt/<...>, work/<...>
+1. Branches Trio made: <the list from --plan>
 2. Worktrees under .agents/wt/
 3. .agents/ (committed as a removal on dev) and the local .agents/ folder
 4. dev   (only with --delete-dev)

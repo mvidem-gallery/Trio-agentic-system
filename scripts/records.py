@@ -179,8 +179,7 @@ def best_ref_for_role(root, cfg, role) -> str:
     """The most current ref holding a role's records: its open work branch, else the prompt branch, else dev."""
     p = T.open_prompt(root, cfg)
     if p:
-        n = T.prompt_number(p, cfg)
-        mine = [b for b in T.work_branches(root, cfg, n) if f"/{role}/" in b]
+        mine = T.work_branches(root, cfg, T.prompt_number(root, p), role)
         if mine:
             return mine[0]
         return p

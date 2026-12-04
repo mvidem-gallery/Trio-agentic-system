@@ -1,12 +1,14 @@
 """Gated, serialized merges (spec §6.0, §7, §8).
 
 Commands
-  next-number                 print the next free prompt number (NNNN)
-  open-prompt NNNN TITLE      create prompt/NNNN-title from dev (Architect)
+  next-number                 print the next free prompt number (NNNN; used only inside .agents/)
+  open-prompt NNNN TITLE      create the prompt branch from dev, named after the change: "Add login form" ->
+                              feat/login-form (--branch NAME to choose it). TITLE becomes the merge commit subject.
   commit-records -m MSG       commit Architect's records in its worktree as trio-architect
   land                        land the current work branch of a role's worktree into the prompt branch
                               (runs from the worktree; role from TRIO_ROLE or --role)
-  close-prompt                merge the finished prompt branch into dev with one --no-ff merge commit
+  close-prompt                merge the finished prompt branch into dev with one --no-ff merge commit named
+                              after the change (the prompt record's title, e.g. "Add login form validation")
   sync-main                   merge main into dev when main has commits dev lacks
   release-info                how far dev is ahead of main, and the release commands
   release --yes               local-only projects: merge dev into main (only after the human's explicit yes)
@@ -33,7 +35,7 @@ import trio_lib as T  # noqa: E402
 import records as R  # noqa: E402
 import patch_id as P  # noqa: E402
 
-IDLE_RECORDS = "work/0000/architect/records"
+IDLE_RECORDS = T.IDLE_RECORDS
 DEP_MANIFESTS = re.compile(r"(^|/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|"
                            r"requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|pipfile(\.lock)?|uv\.lock|setup\.(py|cfg)|"
                            r"go\.(mod|sum)|cargo\.(toml|lock)|gemfile(\.lock)?|composer\.(json|lock)|[^/]*\.csproj|"
@@ -120,18 +122,26 @@ def merge_into(root, cfg, target: str, source: str, message: str, role="architec
         drop_worktree(root, tmp)
 
 
-def prompt_title(prompt_branch, cfg) -> str:
-    tail = prompt_branch[len(cfg["git"]["prompt_prefix"]):]
-    return tail.split("-", 1)[1].replace("-", " ") if "-" in tail else tail
+def change_title(title: str) -> str:
+    """The prompt record's heading without Trio's own prefix: '# Prompt 0007: Add login form' -> 'Add login form'."""
+    t = re.sub(r"^\s*Prompt\s+\d+\s*[:.-]\s*", "", str(title or "")).strip()
+    return (t[:1].upper() + t[1:]) if t else ""
 
 
-def slug(s: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
-    return s[:40].strip("-") or "untitled"
+def branch_title(branch: str) -> str:
+    """'feat/login-form' -> 'Login form' (fallback when the prompt record has no title)."""
+    t = branch.rsplit("/", 1)[-1].replace("-", " ").strip()
+    return t[:1].upper() + t[1:]
 
 
-def records_branch(cfg, number) -> str:
-    return f"{cfg['git']['work_prefix'].rstrip('/')}/{number}/architect/records"
+def records_branch(root, number) -> str | None:
+    """Architect's records branch for prompt `number`, if it exists."""
+    b = T.work_branches(root, None, number, "architect")
+    return b[0] if b else None
+
+
+def new_records_branch(root, cfg, prompt_branch) -> str:
+    return T.unique_branch(root, f"{prompt_branch}-notes", cfg)
 
 
 def ensure_role_worktree(root, cfg, role, start_ref) -> Path:
@@ -146,11 +156,11 @@ def ensure_role_worktree(root, cfg, role, start_ref) -> Path:
 # ------------------------------------------------------------------ commands
 def cmd_next_number(root, cfg, a):
     nums = [0]
-    for ref in (cfg["git"]["dev_branch"], IDLE_RECORDS, T.open_prompt(root, cfg)):
+    for ref in (cfg["git"]["dev_branch"], T.idle_records(root), T.open_prompt(root, cfg)):
         if ref and T.rev(root, ref):
             nums += [int(r["number"]) for r in R.prompt_records(root, ref) if r["number"].isdigit()]
     for b in T.open_prompt_branches(root, cfg):
-        n = T.prompt_number(b, cfg)
+        n = T.prompt_number(root, b)
         if n.isdigit():
             nums.append(int(n))
     print(f"{max(nums) + 1:04d}")
@@ -161,8 +171,9 @@ def cmd_open_prompt(root, cfg, a):
         raise Refused(f"prompt {T.open_prompt(root, cfg)} is still open. Only one prompt runs at a time; "
                       "add the new one to .agents/queue.yaml instead.")
     num = a.number.zfill(4)
-    title = slug(a.title)
-    pbranch = f"{cfg['git']['prompt_prefix']}{num}-{title}"
+    want = a.branch or T.branch_name(a.title)
+    if not T.valid_branch_name(root, want):
+        raise Refused(f"'{want}' is not a valid branch name")
     dev = cfg["git"]["dev_branch"]
     env = {**T.trio_identity("architect"), **T.git_config_env(cfg)}
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
@@ -170,21 +181,25 @@ def cmd_open_prompt(root, cfg, a):
         if not T.is_clean(arch):
             raise Refused(f"the Architect worktree {arch} has uncommitted changes; commit the prompt record first.")
         start = dev
-        if T.branch_exists(root, IDLE_RECORDS):
-            if T.current_branch(arch) != IDLE_RECORDS:
-                T.git(arch, "switch", IDLE_RECORDS, env=env)
+        idle = T.idle_records(root)
+        if idle:
+            if T.current_branch(arch) != idle:
+                T.git(arch, "switch", idle, env=env)
             r = T.git(arch, "rebase", dev, check=False, env=env)
             if r.returncode != 0:
                 T.git(arch, "rebase", "--abort", check=False)
                 raise Refused(f"rebasing Architect's idle records onto {dev} conflicts:\n{r.stdout}{r.stderr}")
-            start = T.rev(root, IDLE_RECORDS)
+            start = T.rev(root, idle)
+        pbranch = T.unique_branch(root, want, cfg)
         T.git(root, "branch", pbranch, start)
-        rb = records_branch(cfg, num)
-        T.git(arch, "switch", "-C", rb, pbranch, env=env)
-        if T.branch_exists(root, IDLE_RECORDS):
-            T.git(root, "branch", "-D", IDLE_RECORDS)
+        T.mark_branch(root, pbranch, num)
+        rb = T.switch_marked(arch, root, new_records_branch(root, cfg, pbranch), pbranch, num, "architect", env)
+        if idle:
+            T.git(root, "branch", "-D", idle)
         push(root, cfg, pbranch)
     print(f"[trio] opened {pbranch} from {dev}. Architect records branch: {rb}")
+    if pbranch != want:
+        print(f"[trio] '{want}' was taken, so the branch is {pbranch}. Put that in the prompt record's Branch line.")
 
 
 def _changed_files(cwd, base, head="HEAD") -> list[str]:
@@ -237,13 +252,19 @@ def cmd_land(root, cfg, a):
     prompt = T.open_prompt(root, cfg)
     if not prompt:
         raise Refused("no prompt branch is open")
-    num = T.prompt_number(prompt, cfg)
+    num = T.prompt_number(root, prompt)
     env = {**T.trio_identity(role), **T.git_config_env(cfg)}
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
         branch = T.current_branch(wt)
-        want = f"{cfg['git']['work_prefix'].rstrip('/')}/{num}/{role}/"
-        if not branch or not branch.startswith(want):
-            raise Refused(f"{wt} is on '{branch}', not a work branch of {role} for prompt {num} ({want}...)")
+        if not branch:
+            raise Refused(f"{wt} is not on a branch; commit your work on a branch of your own and retry")
+        meta = T.branch_meta(root).get(branch)
+        if meta is None and T.is_within(wt, T.worktree_path(root, cfg, role)) and branch not in (
+                cfg["git"]["main_branch"], cfg["git"]["dev_branch"]):
+            T.mark_branch(root, branch, num, role)  # a branch the role made itself in its own worktree
+            meta = {"task": num, "role": role}
+        if not meta or meta.get("role") != role or meta.get("task") != num:
+            raise Refused(f"{wt} is on '{branch}', not a branch of {role} for the open prompt ({prompt})")
         if not T.is_clean(wt):
             raise Refused("commit (or revert) your changes before landing")
         r = T.git(wt, "rebase", prompt, check=False, env=env)
@@ -323,8 +344,8 @@ def _retire_branch(root, cfg, wt, role, branch, prompt, num, env):
     T.git(root, "branch", "-D", branch)
     push(root, cfg, branch, delete=True) if T.remote_of(cfg) and _remote_has(root, cfg, branch) else None
     if role == "architect":
-        T.git(wt, "switch", "-C", records_branch(cfg, num), prompt, env=env)
-        print(f"[trio] Architect continues on {records_branch(cfg, num)}")
+        rb = T.switch_marked(wt, root, new_records_branch(root, cfg, prompt), prompt, num, "architect", env)
+        print(f"[trio] Architect continues on {rb}")
 
 
 def _remote_has(root, cfg, branch) -> bool:
@@ -336,7 +357,7 @@ def cmd_commit_records(root, cfg, a):
     """Commit everything in the Architect worktree as trio-architect (records only)."""
     arch = T.worktree_path(root, cfg, "architect")
     br = T.current_branch(arch)
-    if not br or not br.startswith(cfg["git"]["work_prefix"]) or "/architect/" not in br:
+    if not br or T.branch_role(root, br) != "architect":
         raise Refused(f"the Architect worktree is on '{br}', not an Architect records branch; run /trio:start to repair")
     env = {**T.trio_identity("architect"), **T.git_config_env(cfg)}
     T.git(arch, "add", "-A", "--", ".agents/architect")
@@ -355,12 +376,12 @@ def cmd_close_prompt(root, cfg, a):
     prompt = T.open_prompt(root, cfg)
     if not prompt:
         raise Refused("no prompt branch is open")
-    num = T.prompt_number(prompt, cfg)
+    num = T.prompt_number(root, prompt)
     dev = cfg["git"]["dev_branch"]
     arch = T.worktree_path(root, cfg, "architect")
-    rb = records_branch(cfg, num)
+    rb = records_branch(root, num)
     # land Architect's own outstanding records first
-    if T.branch_exists(root, rb) and int(T.git_out(root, "rev-list", "--count", f"{prompt}..{rb}")) > 0:
+    if rb and int(T.git_out(root, "rev-list", "--count", f"{prompt}..{rb}")) > 0:
         a2 = argparse.Namespace(role="architect", worktree=str(arch), skip_tests=True)
         cmd_land(root, cfg, a2)
     left = [b for b in T.work_branches(root, cfg, num)
@@ -378,8 +399,7 @@ def cmd_close_prompt(root, cfg, a):
         un += [c.get("id") for c in R.unreviewed(R.changes_at(root, prompt, r), reviews)]
     if un and not a.force:
         raise Refused("unreviewed entries on the prompt branch: " + ", ".join(map(str, un)) + ". Review them before closing.")
-    title = recs[0]["title"]
-    title = re.sub(r"^Prompt\s+\d+:\s*", "", title)
+    title = change_title(recs[0]["title"]) or branch_title(prompt)
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
         if T.git(root, "merge-base", "--is-ancestor", dev, prompt, check=False).returncode != 0:
             print(f"[trio] {dev} moved since {prompt} was opened; merging {dev} into the prompt branch first")
@@ -394,7 +414,7 @@ def cmd_close_prompt(root, cfg, a):
             finally:
                 drop_worktree(root, tmp)
         summary = recs[0]["summary"]
-        new = merge_into(root, cfg, dev, prompt, f"Prompt {num}: {title}", body=summary)
+        new = merge_into(root, cfg, dev, prompt, title, body=summary)
         push(root, cfg, dev)
         # clean up branches
         for w in T.worktrees(root):
@@ -406,8 +426,8 @@ def cmd_close_prompt(root, cfg, a):
             if T.remote_of(cfg) and _remote_has(root, cfg, b):
                 push(root, cfg, b, delete=True)
         if (arch / ".git").exists():
-            T.git(arch, "switch", "-C", IDLE_RECORDS, dev, env={**T.trio_identity("architect"), **T.git_config_env(cfg)})
-    print(f"[trio] merged {prompt} into {dev} as {new[:8]} ('Prompt {num}: {title}')")
+            T.switch_idle_records(arch, root, dev, env={**T.trio_identity("architect"), **T.git_config_env(cfg)})
+    print(f"[trio] merged {prompt} into {dev} as {new[:8]} ('{title}')")
     cmd_release_info(root, cfg, a)
 
 
@@ -435,30 +455,38 @@ def cmd_sync_main(root, cfg, a):
     print(f"[trio] merged {main_b} into {dev} ({new[:8]})")
 
 
-def released_prompts(root, cfg) -> list[tuple[str, str, str]]:
+def released_prompts(root, cfg) -> list[tuple[str, str]]:
+    """(title, sha) of each change merged into dev since main: the first-parent merges on dev, minus the merges
+    that only brought main in (their second parent is already on main)."""
     main_b, dev = cfg["git"]["main_branch"], cfg["git"]["dev_branch"]
-    out = T.git_out(root, "log", "--merges", "--first-parent", "--format=%H%x09%s", f"{main_b}..{dev}", check=False)
+    out = T.git_out(root, "log", "--merges", "--first-parent", "--format=%H%x09%P%x09%s", f"{main_b}..{dev}",
+                    check=False)
     res = []
     for line in reversed(out.splitlines()):
-        sha, _, subj = line.partition("\t")
-        m = re.match(r"Prompt (\d+): (.*)", subj)
-        if m:
-            res.append((m.group(1), m.group(2), sha))
+        sha, parents, subj = (line.split("\t", 2) + ["", ""])[:3]
+        ps = parents.split()
+        if len(ps) > 1 and T.git(root, "merge-base", "--is-ancestor", ps[1], main_b, check=False).returncode == 0:
+            continue
+        res.append((subj, sha))
     return res
 
 
 def release_title(prompts) -> str:
     if not prompts:
         return "Release"
-    nums = [p[0] for p in prompts]
-    return f"Release: prompt {nums[0]}" if len(nums) == 1 else f"Release: prompts {nums[0]}-{nums[-1]}"
+    titles = [t for t, _ in prompts]
+    joined = "; ".join(titles)
+    if len(titles) == 1 or len(joined) <= 60:
+        return f"Release: {joined}"
+    more = len(titles) - 1
+    return f"Release: {titles[0]} and {more} more change{'s' if more > 1 else ''}"
 
 
 def release_body(root, cfg, prompts) -> str:
     lines = []
-    for num, title, sha in prompts:
+    for title, sha in prompts:
         body = T.git_out(root, "log", "-1", "--format=%b", sha, check=False).strip()
-        lines.append(f"## Prompt {num}: {title}\n\n{body or '(no summary)'}\n")
+        lines.append(f"## {title}\n\n{body or '(no summary)'}\n")
     return "\n".join(lines)
 
 
@@ -479,8 +507,8 @@ def cmd_release_info(root, cfg, a):
         print(f"[trio] {dev} is level with {main_b}; nothing to release.")
         return
     title = release_title(prompts)
-    print(f"[trio] {dev} is {ahead} commit(s) ahead of {main_b}; prompts: " +
-          (", ".join(f"{n} ({t})" for n, t, _ in prompts) or "none (other commits only)"))
+    print(f"[trio] {dev} is {ahead} commit(s) ahead of {main_b}; changes: " +
+          ("; ".join(t for t, _ in prompts) or "none (other commits only)"))
     if T.remote_of(cfg):
         body_file = T.runtime_dir(root) / "pr-body.md"
         T.write_text(body_file, release_body(root, cfg, prompts))
@@ -592,27 +620,30 @@ def cmd_abandon_prompt(root, cfg, a):
     prompt = T.open_prompt(root, cfg)
     if not prompt:
         raise Refused("no prompt branch is open")
-    num = T.prompt_number(prompt, cfg)
+    num = T.prompt_number(root, prompt)
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
         branches = T.work_branches(root, cfg, num) + [prompt]
         for w in T.worktrees(root):
             br = str(w.get("branch", "")).removeprefix("refs/heads/")
             if br in branches:
                 T.git(w["worktree"], "switch", "--detach", check=False)
-        rb = records_branch(cfg, num)
-        if T.branch_exists(root, rb):
+        rb = records_branch(root, num)
+        idle = None
+        if rb:
             # keep Architect's records (with the abandoned prompt record) for the next prompt
-            T.git(root, "branch", "-f", IDLE_RECORDS, rb)
+            idle = T.idle_records(root) or T.unique_branch(root, IDLE_RECORDS)
+            T.git(root, "branch", "-f", idle, rb)
+            T.mark_branch(root, idle, T.IDLE_TASK, "architect")
         for b in branches:
             T.git(root, "branch", "-D", b, check=False)
             if T.remote_of(cfg) and _remote_has(root, cfg, b):
                 push(root, cfg, b, delete=True)
         arch = T.worktree_path(root, cfg, "architect")
         if (arch / ".git").exists():
-            if T.branch_exists(root, IDLE_RECORDS):
-                T.git(arch, "switch", IDLE_RECORDS)
+            if idle:
+                T.git(arch, "switch", idle)
             else:
-                T.git(arch, "switch", "-C", IDLE_RECORDS, cfg["git"]["dev_branch"])
+                T.switch_idle_records(arch, root, cfg["git"]["dev_branch"])
     print(f"[trio] abandoned {prompt}; dev is untouched.")
 
 
@@ -643,7 +674,8 @@ def main(argv=None):
     sp.add_parser("next-number")
     p = sp.add_parser("open-prompt")
     p.add_argument("number")
-    p.add_argument("title")
+    p.add_argument("title", help="what the change does, as a commit subject: 'Add login form validation'")
+    p.add_argument("--branch", help="branch name to use instead of the one derived from the title (e.g. fix/login)")
     p = sp.add_parser("land")
     p.add_argument("--role", choices=T.ROLES)
     p.add_argument("--worktree")

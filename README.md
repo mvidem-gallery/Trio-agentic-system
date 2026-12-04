@@ -13,16 +13,19 @@ Your projects hold only data.
 ```
 main  ← you only (a PR, or a local merge on your yes)
  └ dev  ← one --no-ff merge commit per finished prompt
-    └ prompt/NNNN-title  ← one branch per development prompt; prompts run one at a time from a queue
-       └ work/NNNN/<role>/<task>  ← each role in its own worktree under .agents/wt/
+    └ feat/login-form  ← one branch per development prompt; prompts run one at a time from a queue
+       └ feat/login-api  ← each role's part, in its own worktree under .agents/wt/
 ```
 
-- You give Architect a development prompt. Architect plans it with you, opens `prompt/NNNN-*` from `dev`, and
+- You give Architect a development prompt. Architect plans it with you, opens a branch named after the change
+  (`feat/login-form`, `fix/login-redirect`) from `dev`, and
   dispatches workers in the background. Each worker works in its own worktree on its own branch.
 - Work lands in the prompt branch only through `merge.py`, which checks path ownership, auto-promotes risky changes
   to `big`, enforces the review gate (big changes need a `reviewed-ok` pinned to a patch-id) and the unreviewed cap,
   and runs the role's tests.
-- A finished prompt merges into `dev` as one merge commit. Architect then offers the release: in local-only projects it
+- Branches and commits read like a developer's: `feat/login-form`, "Add login form validation". Prompt numbers and
+  role names stay inside `.agents/`; Trio tracks which branch belongs to which prompt and role in git config.
+- A finished prompt merges into `dev` as one merge commit named after the change. Architect then offers the release: in local-only projects it
   asks "Merge `dev` into `main`?" and merges on your yes; with a GitHub remote it offers to open the `dev` → `main` PR.
   Merging into `main` is always your decision.
 - Hotfixes you commit on `main` are merged into `dev` automatically at the next `/trio:start`.

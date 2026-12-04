@@ -83,13 +83,28 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
     cwd = cwd or (str(who.worktree) if who.worktree else str(root))
     home_tree = who.worktree if who.is_worker else root
     protected = {cfg["git"]["main_branch"].lower(), cfg["git"]["dev_branch"].lower()}
-    prompt_prefix = cfg["git"]["prompt_prefix"].lower()
     writes = bool(WRITE_MARKERS.search(low))
     plugin_root = T.norm(T.PLUGIN_ROOT)
+    _meta = []
+
+    def meta() -> dict:  # Trio's branch bookkeeping, lower-cased names; read once, only when a git command needs it
+        if not _meta:
+            _meta.append({b.lower(): m for b, m in T.branch_meta(root).items()})
+        return _meta[0]
+
+    def clean(name: str) -> str:
+        return name.strip("'\"").lower().removeprefix("refs/heads/").removeprefix("origin/")
 
     def is_protected(name: str) -> bool:
-        name = name.strip("'\"").removeprefix("refs/heads/").removeprefix("origin/")
-        return name in protected or name.startswith(prompt_prefix)
+        """main, dev and prompt branches (Trio branches without a role)."""
+        name = clean(name)
+        m = meta().get(name)
+        return name in protected or bool(m and not m["role"])
+
+    def others(name: str) -> bool:
+        """A role branch that belongs to another role."""
+        m = meta().get(clean(name))
+        return bool(m and m["role"] and m["role"] != role)
 
     # ---------------------------------------------------------------- keys
     if ".trio/keys" in flat or "\\.trio\\keys" in low:
@@ -153,14 +168,14 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
         if sub in ("switch", "checkout"):
             names = [a for a in rest if not a.startswith("-")]
             if any(is_protected(n) for n in names):
-                return f"roles never check out {', '.join(sorted(protected))} or prompt branches; work only on your own work/ branch."
+                return f"roles never check out {', '.join(sorted(protected))} or the prompt branch; work only on your own branch."
         if sub == "branch":
             mod = any(a in ("-f", "--force", "-d", "-D".lower(), "--delete", "-m", "--move", "-c", "--copy") for a in rest)
             names = [a for a in rest if not a.startswith("-")]
             if mod and any(is_protected(n) for n in names):
-                return "protected branches (main, dev, prompt/*) can only be moved by merge.py."
-            if who.is_worker and mod and any(n.startswith(cfg["git"]["work_prefix"].lower()) and f"/{role}/" not in n for n in names):
-                return "you may only change your own work branches."
+                return "protected branches (main, dev and the prompt branch) can only be moved by merge.py."
+            if who.is_worker and mod and any(others(n) for n in names):
+                return "you may only change your own branches."
         if sub in ("commit", "merge", "rebase", "reset", "pull", "cherry-pick", "revert", "am", "fetch"):
             if sub == "fetch":
                 continue  # read-only for local branches; merge.py does real syncs
@@ -169,12 +184,10 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
             br = T.current_branch(gcwd)
             if br is None:
                 return f"git {sub} on a detached HEAD is not allowed; dispatch.py puts you on your work branch."
-            if is_protected(br.lower()):
-                return f"git {sub} on '{br}' is not allowed. main, dev and prompt branches change only through merge.py."
-            if who.is_worker and not br.lower().startswith(f"{cfg['git']['work_prefix'].lower()}"):
-                return f"workers commit only on their own work/ branch (current: {br})."
-            if who.is_worker and f"/{role}/" not in br.lower():
-                return f"'{br}' is not one of your work branches."
+            if is_protected(br):
+                return f"git {sub} on '{br}' is not allowed. main, dev and the prompt branch change only through merge.py."
+            if who.is_worker and others(br):
+                return f"'{br}' is another role's branch; workers commit only on their own branches."
 
     # ------------------------------------------------------------- cd
     for m in re.finditer(r"(?:^|[;&|\s(])(?:cd|pushd|set-location|sl|chdir)\s+(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)", low):

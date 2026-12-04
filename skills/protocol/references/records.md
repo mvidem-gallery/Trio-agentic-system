@@ -11,7 +11,7 @@ Every **big** and **medium** change gets one entry in the role's own `changes.ya
 changes:
   - id: be-0042            # be-, fe- or ops- + 4 digits, never reused
     class: big             # big | medium
-    branch: work/0007/backend/orders-endpoint
+    branch: feat/orders-endpoint
     status: active         # active | merged | reverted | abandoned
     prompt: "0007"
     summary: Add POST /orders endpoint
@@ -29,7 +29,7 @@ Every worker run ends by writing `<worktree>/.agents/runtime/exit.json` (git-ign
   "run_id": "<from the session context>",
   "state": "DONE",
   "prompt_id": "0007",
-  "branch": "work/0007/backend/orders-endpoint",
+  "branch": "feat/orders-endpoint",
   "head_sha": "<git rev-parse HEAD>",
   "change_ids": ["be-0042"],
   "summary": "One paragraph of what was done.",

@@ -1,5 +1,28 @@
 # Changelog
 
+## 4.4.0 (2026-12-05): branches and commits named after the change
+
+- Branches describe the change, like a developer's: the prompt branch is `<type>/<what-changes>` (`feat/login-form`,
+  `fix/login-redirect`), derived from the prompt title or given with `merge.py open-prompt --branch`. Worker branches
+  take the prompt branch's type and the dispatch title (`--title "login API"` → `feat/login-api`). Architect's records
+  branches are `<prompt branch>-notes` and `docs/planning-notes` between prompts.
+- No prompt numbers, role names or other Trio terms in branch names. Which prompt and role a branch belongs to is kept
+  in the repository's git config (`branch.<name>.trio-task`, `branch.<name>.trio-role`), which git deletes and renames
+  together with the branch. A user's own branches are never treated as Trio's.
+- Names are slugified, at most 40 characters after the type, checked with `git check-ref-format`, and made unique:
+  `-2`, `-3`, ... when the name (or a folder/file clash like `fix` vs `fix/x`) exists locally or on the remote,
+  compared case-insensitively.
+- The merge commit on `dev` is the prompt record's title (`Add login form validation`), with the summary as its body;
+  no more `Prompt NNNN:` prefix. Release titles and PR bodies list those titles (`Release: Add login form validation`)
+  instead of prompt numbers; merges that only brought `main` into `dev` are left out.
+- Commit messages are one imperative sentence with no type prefix or Trio terms (protocol §2). Trio's own commits
+  follow it: `Set up Trio in .agents/ (plugin 4.4.0)`, `Update Trio settings (.agents/trio.yaml)`, `Remove Trio (.agents/)`.
+- A branch a worker creates itself in its own worktree (e.g. a fix after a flagged review) is registered as that
+  worker's by `merge.py land`. The shell guard now tells branches apart by that bookkeeping instead of name prefixes.
+- Projects with branches from earlier versions keep working: `prompt/NNNN-*` and `work/NNNN/<role>/*` branches are
+  adopted on first sight and finish under their old names; new ones use the new names.
+- `git.prompt_prefix` and `git.work_prefix` in `trio.yaml` are no longer used (still accepted).
+
 ## 4.3.0 (2026-12-04): PluginEval fixes
 
 - Hooks start Python through `scripts/py.sh`: `python3` first (the Windows Store stub is skipped), then `python`.

@@ -37,17 +37,26 @@ writes to paths you do not own, writes outside your worktree, and human-owned pa
 ```
 main  ← human only (PR or local merge on the human's yes)
  └ dev  ← one --no-ff merge per finished prompt (Architect)
-    └ prompt/NNNN-title  ← workers land through merge.py land; Architect may also merge directly
-       └ work/NNNN/<role>/<short-title>  ← that role only, in its own worktree
+    └ prompt branch, e.g. feat/login-form  ← workers land through merge.py land; Architect may also merge directly
+       └ role branch, e.g. feat/login-api   ← that role only, in its own worktree
 ```
 
+- Branch names describe the change the way a developer would name it: `<type>/<what-changes>`, type ∈ feat | fix |
+  refactor | perf | docs | test | chore, lowercase words joined by `-`. Never put prompt numbers, entry ids, role names
+  or other Trio terms in a branch name. Trio records which prompt and role a branch belongs to in git config, not in
+  the name. `merge.py open-prompt` and `dispatch.py` name the branches and add `-2`, `-3` when a name is taken.
+
 - Workers work only in their worktree (`.agents/wt/<be|fe|ops>`) on the work branch the dispatcher checked out.
+- If you need a new branch (a fix after a flagged review), create it in your worktree from the prompt branch with a
+  name of the same kind (`fix/order-total-rounding`); `merge.py land` registers it as yours.
 - Workers never check out, commit to, merge into, rebase, reset or push `main`, `dev` or a prompt branch;
   `merge.py land` does that for them.
 - Architect may run git directly on `dev`, prompt branches and its own records branch (commit, merge, rebase,
   branch, worktree, push). Nobody but the human touches `main`, and nobody force-pushes.
-- Commit format: `<type>(<scope>): <summary>`, type ∈ feat | fix | refactor | test | docs | chore. Every completed step
-  ends with a commit. The dispatcher sets your git identity (`trio-<role>`); do not change it.
+- Commit messages: one short imperative sentence saying what the commit changes, capitalized, no trailing period:
+  `Add login form validation`, `Record the orders API change`. No type prefixes, prompt numbers, entry ids
+  (`be-0042`), role names or other Trio terms. Every completed step ends with a commit. The dispatcher sets your git
+  identity (`trio-<role>`); do not change it.
 
 ## 3. Landing your work (workers)
 

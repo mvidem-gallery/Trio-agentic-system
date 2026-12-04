@@ -5,7 +5,7 @@
                              [--delete-dev] [--force-open]
 
 Steps (in order): optional contract move, optional archive tag of the records,
-delete prompt/* and work/* branches, remove the worktrees and prune their
+delete the prompt and role branches Trio made, remove the worktrees and prune their
 metadata, commit the removal of .agents/ on dev, remove the local .agents/
 folder. Never touches main. Deletes dev only with --delete-dev.
 """
@@ -20,7 +20,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trio_lib as T  # noqa: E402
-import merge as M  # noqa: E402
 
 
 def references(root, dev, needle=".agents/contracts") -> list[str]:
@@ -55,7 +54,7 @@ def main():
             f"Open prompt: {prompt or 'none'}; Trio branches: {', '.join(work + ([prompt] if prompt else [])) or 'none'}",
             f"Contract: {contract if has_contract else 'none on ' + dev}",
             "Product files referencing .agents/contracts/: " + (", ".join(refs) or "none"),
-            f"Will delete: prompt/* and work/* branches, worktrees under {cfg['worktrees']['root']}, .agents/ "
+            f"Will delete: the branches listed above, worktrees under {cfg['worktrees']['root']}, .agents/ "
             f"(committed as a removal on {dev}), and the local .agents/ folder.",
             f"Will NOT touch {main_b}." + (f" Will delete {dev}." if a.delete_dev else f" Keeps {dev}.")]
     if Path(root, ".github/workflows/trio.yml").exists():
@@ -65,13 +64,13 @@ def main():
         if not a.yes:
             print("\nNothing changed. Rerun with --yes after the human confirms.")
         return 0
-    if (prompt or [b for b in work if b != M.IDLE_RECORDS]) and not a.force_open:
+    if (prompt or [b for b in work if b != T.idle_records(root)]) and not a.force_open:
         print("REFUSED: there is an open prompt or unlanded work. Confirm with the human and pass --force-open.",
               file=sys.stderr)
         return 1
 
     if a.archive:
-        src = M.IDLE_RECORDS if T.branch_exists(root, M.IDLE_RECORDS) else dev
+        src = T.idle_records(root) or dev
         T.git(root, "tag", "-f", "trio/archive", src)
         print(f"tagged {src} as trio/archive (records preserved)")
 
@@ -95,7 +94,7 @@ def main():
         T.git(tree, "rm", "-r", "-q", "--cached", ".agents", check=False)
         if (tree / ".github/workflows/trio.yml").exists():
             T.git(tree, "rm", "-q", ".github/workflows/trio.yml", check=False)
-        msg = "chore: remove Trio (.agents/)" + (f", move contract to {a.move_contract}" if a.move_contract else "")
+        msg = "Remove Trio (.agents/)" + (f" and move the API contract to {a.move_contract}" if a.move_contract else "")
         T.git(tree, "commit", "-m", msg, check=False)
 
     loc = T.checked_out_at(root, dev)

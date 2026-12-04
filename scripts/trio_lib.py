@@ -459,8 +459,6 @@ def with_defaults(cfg: dict) -> dict:
     cfg["git"] = g
     g.setdefault("main_branch", "main")
     g.setdefault("dev_branch", "dev")
-    g.setdefault("prompt_prefix", "prompt/")
-    g.setdefault("work_prefix", "work/")
     g.setdefault("prompt_merge", "no-ff")
     g.setdefault("remote", "none")
     g.setdefault("autocrlf", "false")
@@ -651,27 +649,166 @@ def git_config_env(cfg, extra: dict | None = None) -> dict:
 
 
 # --------------------------------------------------------------------------
-# Prompts
+# Branches
+#
+# Branch names describe the change, like any developer's branch: `feat/login-form`, `fix/login-redirect`.
+# Trio keeps its own bookkeeping (which prompt a branch belongs to, which role owns it) in the repository's
+# git config, next to the branch (`branch.<name>.trio-task`, `branch.<name>.trio-role`), so names carry no
+# prompt numbers or role words. `git branch -D` and `git branch -m` drop or move that config with the branch.
+#   prompt branch: trio-task=NNNN, no trio-role
+#   role branch:   trio-task=NNNN, trio-role=<role>   (Architect's records branch has trio-role=architect)
+#   idle records:  trio-task=0000, trio-role=architect (Architect's records between prompts)
 # --------------------------------------------------------------------------
-def open_prompt_branches(root, cfg) -> list[str]:
-    return list_branches(root, cfg["git"]["prompt_prefix"].rstrip("/") + "/*") if cfg["git"]["prompt_prefix"].endswith("/") \
-        else list_branches(root, cfg["git"]["prompt_prefix"] + "*")
+TASK_KEY, ROLE_KEY = "trio-task", "trio-role"
+IDLE_TASK = "0000"
+IDLE_RECORDS = "docs/planning-notes"  # preferred name of the idle records branch (unique_branch may add -2)
+BRANCH_TYPES = ("feat", "fix", "refactor", "perf", "docs", "test", "chore", "build", "ci", "style")
+_VERB_TYPE = {"fix": "fix", "fixes": "fix", "repair": "fix", "resolve": "fix", "correct": "fix", "patch": "fix",
+              "refactor": "refactor", "restructure": "refactor", "simplify": "refactor", "rename": "refactor",
+              "reorganize": "refactor", "extract": "refactor", "move": "refactor", "clean": "refactor",
+              "document": "docs", "docs": "docs", "test": "test", "tests": "test", "cover": "test",
+              "optimize": "perf", "optimise": "perf", "speed": "perf",
+              "bump": "chore", "upgrade": "chore", "remove": "chore", "delete": "chore"}
+_LEAD_VERBS = set(_VERB_TYPE) | {"add", "adds", "implement", "create", "introduce", "support", "build", "make",
+                                 "enable", "allow", "show", "let", "update", "improve", "handle", "write"}
+_STOP = {"a", "an", "the"}
+_LEGACY_PROMPT = re.compile(r"^prompt/(\d{4})-")             # names used up to 4.3
+_LEGACY_WORK = re.compile(r"^work/(\d{4})/([a-z-]+)/")
 
 
-def open_prompt(root, cfg) -> str | None:
+def slugify(text: str, limit: int = 40) -> str:
+    words = [w for w in re.split(r"[^a-z0-9]+", str(text).lower()) if w]
+    out = ""
+    for w in words:
+        nxt = f"{out}-{w}" if out else w
+        if len(nxt) > limit:
+            break
+        out = nxt
+    return out or (words[0][:limit] if words else "")
+
+
+def branch_type(title: str) -> str:
+    first = (re.findall(r"[a-z]+", str(title).lower()) or [""])[0]
+    return _VERB_TYPE.get(first, "feat")
+
+
+def branch_name(title: str, kind: str | None = None) -> str:
+    """`Add login form validation` -> `feat/login-form-validation`; `Fix login redirect` -> `fix/login-redirect`."""
+    kind = kind if kind in BRANCH_TYPES else branch_type(title)
+    words = [w for w in re.split(r"[^a-z0-9]+", str(title).lower()) if w and w not in _STOP]
+    if len(words) > 1 and words[0] in _LEAD_VERBS:
+        words = words[1:]
+    return f"{kind}/{slugify(' '.join(words)) or 'change'}"
+
+
+def valid_branch_name(root, name: str) -> bool:
+    return bool(name) and git(root, "check-ref-format", "--branch", name, check=False).returncode == 0
+
+
+def all_heads(root) -> list[str]:
+    out = git_out(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/", check=False)
+    return [l for l in out.splitlines() if l]
+
+
+def unique_branch(root, name: str, cfg=None) -> str:
+    """`name`, or `name-2`, `name-3`, ... : the first that clashes with no local branch, no branch on the configured
+    remote and no folder/file conflict (`feat/x` blocks `feat/x/y` and the reverse). Case-insensitive, as on Windows."""
+    taken = {h.lower() for h in all_heads(root)}
+    remote = remote_of(cfg) if cfg else None
+    if remote:
+        out = git_out(root, "for-each-ref", "--format=%(refname:short)", f"refs/remotes/{remote}/", check=False)
+        taken |= {l.split("/", 1)[1].lower() for l in out.splitlines() if "/" in l}
+
+    def free(n: str) -> bool:
+        n = n.lower()
+        parts = n.split("/")
+        return (n not in taken and not any("/".join(parts[:i]) in taken for i in range(1, len(parts)))
+                and not any(t.startswith(n + "/") for t in taken))
+
+    if free(name):
+        return name
+    parts = name.split("/")
+    if any("/".join(parts[:i]).lower() in taken for i in range(1, len(parts))):
+        name = "-".join(parts)  # a branch named like one of its folders (`fix` vs `fix/x`): no suffix can help
+        if free(name):
+            return name
+    i = 2
+    while not free(f"{name}-{i}"):
+        i += 1
+    return f"{name}-{i}"
+
+
+def mark_branch(root, branch: str, task: str, role: str | None = None):
+    git(root, "config", f"branch.{branch}.{TASK_KEY}", str(task))
+    if role:
+        git(root, "config", f"branch.{branch}.{ROLE_KEY}", role)
+    else:
+        git(root, "config", "--unset", f"branch.{branch}.{ROLE_KEY}", check=False)
+
+
+def branch_meta(root) -> dict[str, dict]:
+    """{branch: {"task": NNNN, "role": role-or-None}} for every existing branch Trio made.
+    Branches named the pre-4.4 way (prompt/NNNN-*, work/NNNN/<role>/*) are adopted on first sight."""
+    heads = all_heads(root)
+    out = git_out(root, "config", "--get-regexp", r"^branch\..*\.trio-(task|role)$", check=False)
+    meta: dict[str, dict] = {}
+    for line in out.splitlines():
+        key, _, val = line.partition(" ")
+        name, _, var = key[len("branch."):].rpartition(".")
+        meta.setdefault(name, {})["task" if var == TASK_KEY else "role"] = val.strip()
+    for h in heads:
+        if h in meta:
+            continue
+        m, w = _LEGACY_PROMPT.match(h), _LEGACY_WORK.match(h)
+        if m:
+            mark_branch(root, h, m.group(1))
+            meta[h] = {"task": m.group(1)}
+        elif w and w.group(2) in ROLES:
+            mark_branch(root, h, w.group(1), w.group(2))
+            meta[h] = {"task": w.group(1), "role": w.group(2)}
+    hs = set(heads)
+    return {b: {"task": m.get("task"), "role": m.get("role")} for b, m in meta.items() if b in hs and m.get("task")}
+
+
+def open_prompt_branches(root, cfg=None) -> list[str]:
+    return sorted(b for b, m in branch_meta(root).items() if not m["role"] and m["task"] != IDLE_TASK)
+
+
+def open_prompt(root, cfg=None) -> str | None:
     b = open_prompt_branches(root, cfg)
     return b[0] if b else None
 
 
-def prompt_number(prompt_branch: str, cfg) -> str:
-    tail = prompt_branch[len(cfg["git"]["prompt_prefix"]):]
-    return tail.split("-", 1)[0]
+def prompt_number(root, branch: str) -> str:
+    return (branch_meta(root).get(branch) or {}).get("task") or ""
 
 
-def work_branches(root, cfg, number=None) -> list[str]:
-    pref = cfg["git"]["work_prefix"].rstrip("/")
-    pat = f"{pref}/{number}/" if number else f"{pref}/"
-    return [b for b in list_branches(root, f"{pref}/**") if b.startswith(pat)]
+def work_branches(root, cfg=None, number=None, role=None) -> list[str]:
+    """Role branches (Architect's records branches included), optionally of one prompt and/or one role."""
+    return sorted(b for b, m in branch_meta(root).items()
+                  if m["role"] and (number is None or m["task"] == str(number)) and (role is None or m["role"] == role))
+
+
+def branch_role(root, branch: str | None) -> str | None:
+    return (branch_meta(root).get(branch or "") or {}).get("role")
+
+
+def idle_records(root) -> str | None:
+    b = work_branches(root, None, IDLE_TASK, "architect")
+    return b[0] if b else None
+
+
+def switch_marked(wt, root, name: str, start: str, task: str, role: str, env=None) -> str:
+    """Point `name` at `start` in worktree `wt` (create or reset) and record whose branch it is."""
+    git(wt, "switch", "-C", name, start, env=env)
+    mark_branch(root, name, task, role)
+    return name
+
+
+def switch_idle_records(wt, root, start: str, env=None) -> str:
+    """Put Architect's worktree on its idle records branch, reset to `start`."""
+    name = idle_records(root) or unique_branch(root, IDLE_RECORDS)
+    return switch_marked(wt, root, name, start, IDLE_TASK, "architect", env)
 
 
 # --------------------------------------------------------------------------

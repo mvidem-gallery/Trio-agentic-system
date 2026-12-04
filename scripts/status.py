@@ -26,7 +26,7 @@ def main():
     out.append(f"Architect session: {sess['session_id'][:8] + ' since ' + sess['started'] if sess else 'none running'}")
     prompt = T.open_prompt(root, cfg)
     if prompt:
-        n = T.prompt_number(prompt, cfg)
+        n = T.prompt_number(root, prompt)
         out.append(f"\nOpen prompt: {prompt}")
         for b in T.work_branches(root, cfg, n):
             ahead = T.git_out(root, "rev-list", "--count", f"{prompt}..{b}", check=False)

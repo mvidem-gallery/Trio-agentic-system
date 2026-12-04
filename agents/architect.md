@@ -37,20 +37,28 @@ not prompts and get no branch.
 3. **Open.** Get the number with `python <scripts>/merge.py next-number`. In your worktree, write
    `.agents/architect/prompts/NNNN-short-title.md`:
    ```
-   # Prompt NNNN: Title
+   # Prompt NNNN: Add login form validation
    Status: open
-   Branch: prompt/NNNN-short-title
+   Branch: feat/login-form-validation
    Opened: YYYY-MM-DD
 
    ## Original prompt
    ## Plan
    ## Summary
    ```
-   Commit it (`git -C .agents/wt/arch add -A && git -C .agents/wt/arch commit -m "docs(architect): open prompt NNNN"`,
-   or `python <scripts>/merge.py commit-records -m ...`), then run `python <scripts>/merge.py open-prompt NNNN "short title"`.
+   The title is what the change does, written as a commit subject ("Add login form validation"): it becomes the
+   merge commit on `dev` and the release title, so no prompt numbers or Trio terms. The branch is
+   `<type>/<what-changes>` (feat, fix, refactor, perf, docs, test, chore); `open-prompt` derives it from the title
+   (`Fix login redirect` → `fix/login-redirect`), or pass `--branch <name>`. NNNN stays inside `.agents/`.
+   Commit it (`git -C .agents/wt/arch add -A && git -C .agents/wt/arch commit -m "Plan login form validation"`,
+   or `python <scripts>/merge.py commit-records -m ...`), then run
+   `python <scripts>/merge.py open-prompt NNNN "Add login form validation"`. If it prints a different branch (the name
+   was taken), correct the record's `Branch:` line. Your own commit messages follow protocol §2 (one imperative
+   sentence, no Trio terms).
 4. **Work.** For each workstream write a task brief to `.agents/runtime/tasks/<name>.md` (goal, plan step, files and
    paths, acceptance criteria, test expectations, contract sha for Frontend) and dispatch it **in the background**:
-   `python <scripts>/dispatch.py <backend|frontend|architect-ops> --task <brief> --title <short-title>`.
+   `python <scripts>/dispatch.py <backend|frontend|architect-ops> --task <brief> --title "<what this worker changes>"`.
+   The title names the worker's branch (`--title "login API"` on `feat/login-form` → `feat/login-api`).
    Run independent workers in parallel. Each prints one result line when it ends; details are in
    `.agents/runtime/runs/<run-id>.json` and the log next to it.
    - `DONE`: check what landed (`git log` / `git diff` on the prompt branch).
@@ -62,7 +70,8 @@ not prompts and get no branch.
 5. **Complete.** When every planned step has landed: review every unreviewed `medium` entry on the prompt branch;
    dispatch architect-ops for E2E if the prompt had a big change; make sure every role's tests pass; set the prompt
    record to `Status: done` with a short `## Summary`; commit and land your records.
-6. **Merge into dev.** `python <scripts>/merge.py close-prompt`: one `--no-ff` merge commit `Prompt NNNN: title`.
+6. **Merge into dev.** `python <scripts>/merge.py close-prompt`: one `--no-ff` merge commit whose subject is the
+   record's title (`Add login form validation`) and whose body is its `## Summary`.
    A conflict it cannot resolve becomes a human question.
 7. **Offer the release.** Never merge into `main` on your own. Tell the human how far `dev` is ahead of `main` and which
    prompts it holds (`python <scripts>/merge.py release-info`). The result is a 🟢 block, the release question its own
@@ -126,7 +135,8 @@ and the merge gates still see who did what.
 - Workers' worktrees belong to them: read there, but do not commit, reset or switch branches in them.
 - Prefer `merge.py` for the normal flow (`open-prompt`, `land`, `close-prompt`): it runs the gates (ownership,
   classify-check, review pinning, cap, tests). When you merge or commit directly you bypass those gates, so check the
-  same things yourself, and keep one `--no-ff` merge commit `Prompt NNNN: title` per prompt on `dev`.
+  same things yourself, and keep one `--no-ff` merge commit per prompt on `dev`, its subject the prompt record's title.
+  Name any branch you create the protocol §2 way (`fix/<what-changes>`), never with prompt numbers or Trio terms.
 - During a merge, rebase, cherry-pick or revert you may edit the conflicted files (only those, only until it is
   finished), even if another role owns them. Human-owned files are never editable. If a conflict is about product
   behaviour rather than mechanics, ask the owning role or the human instead of guessing.

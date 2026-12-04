@@ -14,16 +14,12 @@ import trio_lib as T  # noqa: E402
 import records as R  # noqa: E402
 
 DIGEST_NAME = {"architect": "architect", "backend": "backend", "frontend": "frontend", "architect-ops": "ops"}
-IDLE_RECORDS = "work/0000/architect/records"
-
-
 def architect_ref(root, cfg) -> str:
     p = T.open_prompt(root, cfg)
     if p:
-        n = T.prompt_number(p, cfg)
-        b = f"{cfg['git']['work_prefix'].rstrip('/')}/{n}/architect/records"
-        return b if T.branch_exists(root, b) else p
-    return IDLE_RECORDS if T.branch_exists(root, IDLE_RECORDS) else cfg["git"]["dev_branch"]
+        b = T.work_branches(root, cfg, T.prompt_number(root, p), "architect")
+        return b[0] if b else p
+    return T.idle_records(root) or cfg["git"]["dev_branch"]
 
 
 def _plan_step(root, ref) -> str:
@@ -68,7 +64,7 @@ def build(root, cfg, role) -> str:
     # ---------------------------------------------- all roles
     lines.append(f"**Plan step:** {_plan_step(root, aref)}")
     if prompt:
-        num = T.prompt_number(prompt, cfg)
+        num = T.prompt_number(root, prompt)
         recs = [r for r in R.prompt_records(root, aref) if r["number"] == num]
         lines.append(f"**Open prompt:** {prompt}" + (f" ({recs[0]['title']})" if recs else ""))
     qs = R.open_questions(root, aref)
@@ -135,7 +131,7 @@ def build(root, cfg, role) -> str:
                 lines.append("- none")
         if role == "frontend":
             lines.append(f"**approved_contract_sha:** {reviews.get('approved_contract_sha') or 'none yet'}")
-        wb = [b for b in T.work_branches(root, cfg) if f"/{role}/" in b]
+        wb = T.work_branches(root, cfg, role=role)
         lines.append("## Your open work branches")
         lines += [f"- {b}" for b in wb] or ["- none"]
         for run in last_runs(root, role, 3):

@@ -176,11 +176,49 @@ def log_tail(log: Path, n=20) -> str:
     return "\n".join(texts[-n:])
 
 
+def worker_branch_name(prompt: str, title: str, role: str) -> str:
+    """The worker's branch describes its part of the change, with the prompt branch's type:
+    prompt `feat/login-form`, title 'login API' -> `feat/login-api`. A title that repeats the prompt branch gets
+    the role's short worktree name appended (`feat/login-form-be`) so the two stay apart."""
+    kind = prompt.split("/", 1)[0] if "/" in prompt and prompt.split("/", 1)[0] in T.BRANCH_TYPES else None
+    name = T.branch_name(title, kind)
+    if name.lower() == prompt.lower():
+        name = f"{name}-{T.DEFAULT_WT_NAMES.get(role, role)}"
+    return name
+
+
+def prepare_branch(root, cfg, role, title, prompt, num, env_git) -> tuple[Path, str]:
+    """Create the role's worktree if needed and put it on the role's branch for this title: an existing branch of
+    the role with that name (or name-N) is reused, as is an unfinished branch the worktree is already on."""
+    wt = T.worktree_path(root, cfg, role)
+    if not (wt / ".git").exists():
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        T.git(root, "worktree", "prune", check=False)
+        T.git(root, "worktree", "add", "--detach", str(wt), prompt, env=env_git)
+    if not T.is_clean(wt):
+        print(f"[trio] {wt} has uncommitted changes from an earlier run; the worker must resolve them first. "
+              "Re-dispatch with a brief that says so, or inspect the worktree.", file=sys.stderr)
+    want = worker_branch_name(prompt, title, role)
+    mine = T.work_branches(root, cfg, num, role)
+    cur = T.current_branch(wt)
+    same = [b for b in mine if b == want or re.fullmatch(re.escape(want) + r"-\d+", b)]
+    if cur in same:
+        return wt, cur
+    if same:
+        T.git(wt, "switch", same[0], env=env_git)
+        return wt, same[0]
+    if cur in mine:
+        return wt, cur  # keep the unfinished branch the worker already has
+    branch = T.unique_branch(root, want, cfg)
+    T.switch_marked(wt, root, branch, prompt, num, role, env_git)
+    return wt, branch
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("role", choices=T.WORKERS)
     ap.add_argument("--task", required=True, help="task brief (markdown)")
-    ap.add_argument("--title", required=True, help="short title for the work branch")
+    ap.add_argument("--title", required=True, help="what this worker changes, a few words ('login API'); names its branch, e.g. feat/login-api")
     ap.add_argument("--timeout-minutes", type=int)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
@@ -194,32 +232,14 @@ def main(argv=None):
     cfg = T.load_config(root)
     prompt = T.open_prompt(root, cfg)
     if not prompt:
-        print("[trio] no prompt branch is open; open one with merge.py open-prompt first", file=sys.stderr)
+        print("[trio] no prompt is open; open one with merge.py open-prompt first", file=sys.stderr)
         return 1
-    num = T.prompt_number(prompt, cfg)
+    num = T.prompt_number(root, prompt)
     role = a.role
-    title = re.sub(r"[^a-z0-9]+", "-", a.title.lower()).strip("-")[:40] or "task"
-    branch = f"{cfg['git']['work_prefix'].rstrip('/')}/{num}/{role}/{title}"
     env_git = {**T.trio_identity(role), **T.git_config_env(cfg)}
 
     # 1. worktree + branch
-    wt = T.worktree_path(root, cfg, role)
-    if not (wt / ".git").exists():
-        wt.parent.mkdir(parents=True, exist_ok=True)
-        T.git(root, "worktree", "prune", check=False)
-        T.git(root, "worktree", "add", "--detach", str(wt), prompt, env=env_git)
-    if not T.is_clean(wt):
-        print(f"[trio] {wt} has uncommitted changes from an earlier run; the worker must resolve them first. "
-              "Re-dispatch with a brief that says so, or inspect the worktree.", file=sys.stderr)
-    cur = T.current_branch(wt)
-    if cur != branch:
-        mine = [b for b in T.work_branches(root, cfg, num) if f"/{role}/" in b]
-        if T.branch_exists(root, branch):
-            T.git(wt, "switch", branch, env=env_git)
-        elif cur in mine:
-            branch = cur  # keep the unfinished branch the worker already has
-        else:
-            T.git(wt, "switch", "-c", branch, prompt, env=env_git)
+    wt, branch = prepare_branch(root, cfg, role, a.title, prompt, num, env_git)
 
     # 2. digest + task file
     rt = T.runtime_dir(root)

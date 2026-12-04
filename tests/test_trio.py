@@ -24,6 +24,7 @@ import guard_tools  # noqa: E402
 import config as C  # noqa: E402
 import merge as M  # noqa: E402
 import records as R  # noqa: E402
+import dispatch  # noqa: E402
 
 SCRIPTS = ROOT / "scripts"
 PY = sys.executable
@@ -84,7 +85,7 @@ commands:
         text = """changes:
   - id: be-0042
     class: big
-    branch: work/0007/backend/orders
+    branch: feat/orders
     status: active
     summary: "Add: orders"
   - id: be-0043
@@ -166,31 +167,43 @@ class FlowTests(unittest.TestCase):
             self.assertTrue((T.worktree_path(root, cfg, r) / ".git").exists(), r)
         self.assertEqual(git(root, "status", "--porcelain"), "")
         arch = T.worktree_path(root, cfg, "architect")
-        self.assertEqual(T.current_branch(arch), M.IDLE_RECORDS)
+        self.assertEqual(T.current_branch(arch), T.IDLE_RECORDS)
+        self.assertEqual(T.idle_records(root), T.IDLE_RECORDS)
 
         # Architect writes the prompt record and opens the prompt
         num = self.m("next-number").stdout.strip()
         self.assertEqual(num, "0001")
         rec = arch / ".agents/architect/prompts/0001-orders.md"
-        rec.write_text("# Prompt 0001: Orders\nStatus: open\nBranch: prompt/0001-orders\n\n## Summary\n")
-        r = self.m("commit-records", "-m", "docs(architect): open prompt 0001")
+        rec.write_text("# Prompt 0001: Add orders API\nStatus: open\nBranch: feat/orders-api\n\n## Summary\n")
+        r = self.m("commit-records", "-m", "Plan the orders API")
         self.assertEqual(r.returncode, 0, r.stderr)
-        r = self.m("open-prompt", "0001", "orders")
+        r = self.m("open-prompt", "0001", "Add orders API")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(T.branch_exists(root, "prompt/0001-orders"))
-        self.assertEqual(T.current_branch(arch), "work/0001/architect/records")
-        self.assertIn("Status: open", T.show_file(root, "prompt/0001-orders", ".agents/architect/prompts/0001-orders.md"))
+        prompt = "feat/orders-api"
+        self.assertTrue(T.branch_exists(root, prompt))
+        self.assertEqual(T.open_prompt(root, cfg), prompt)
+        self.assertEqual(T.prompt_number(root, prompt), "0001")
+        self.assertEqual(T.current_branch(arch), "feat/orders-api-notes")
+        self.assertEqual(T.branch_role(root, "feat/orders-api-notes"), "architect")
+        self.assertIsNone(T.idle_records(root))
+        self.assertFalse(T.branch_exists(root, T.IDLE_RECORDS))
+        self.assertIn("Status: open", T.show_file(root, prompt, ".agents/architect/prompts/0001-orders.md"))
         # a second prompt cannot open
-        self.assertNotEqual(self.m("open-prompt", "0002", "other").returncode, 0)
+        self.assertNotEqual(self.m("open-prompt", "0002", "Add other thing").returncode, 0)
 
-        # Backend works in its worktree (as dispatch.py would set it up)
+        # Backend works in its worktree on the branch dispatch.py sets up
         be = T.worktree_path(root, cfg, "backend")
         ident = T.trio_identity("backend")
-        git(be, "switch", "-q", "-c", "work/0001/backend/orders-api", "prompt/0001-orders")
+        genv = {**ident, **T.git_config_env(cfg)}
+        wt, b1 = dispatch.prepare_branch(root, cfg, "backend", "orders list", prompt, "0001", genv)
+        self.assertEqual((b1, T.current_branch(be)), ("feat/orders-list", "feat/orders-list"))
+        self.assertEqual(T.work_branches(root, cfg, "0001", "backend"), ["feat/orders-list"])
+        # dispatching the same title again reuses the branch
+        self.assertEqual(dispatch.prepare_branch(root, cfg, "backend", "Orders list", prompt, "0001", genv)[1], b1)
         (be / "server").mkdir()
         (be / "server/orders.py").write_text("def orders():\n    return []\n")
         git(be, "add", ".")
-        git(be, "commit", "-q", "-m", "feat(orders): add orders", env=ident)
+        git(be, "commit", "-q", "-m", "Add orders list endpoint", env=ident)
         wenv = {"TRIO_ROLE": "backend", "TRIO_WORKTREE": str(be), "TRIO_PROJECT_ROOT": str(root)}
         # no change entry -> refused
         r = self.m("land", env=wenv, cwd=be)
@@ -198,74 +211,85 @@ class FlowTests(unittest.TestCase):
         self.assertIn("no change entry", r.stderr)
         # medium entry -> lands
         (be / ".agents/backend/changes.yaml").write_text(T.yaml_dump({"changes": [
-            {"id": "be-0001", "class": "medium", "branch": "work/0001/backend/orders-api", "status": "merged",
+            {"id": "be-0001", "class": "medium", "branch": b1, "status": "merged",
              "summary": "orders list", "why_safe": "new module, no callers"}]}))
-        git(be, "commit", "-q", "-am", "chore(backend): register be-0001", env=ident)
+        git(be, "commit", "-q", "-am", "Record the orders list change", env=ident)
         r = self.m("land", env=wenv, cwd=be)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIsNotNone(T.show_file(root, "prompt/0001-orders", "server/orders.py"))
-        self.assertFalse(T.branch_exists(root, "work/0001/backend/orders-api"))
+        self.assertIsNotNone(T.show_file(root, prompt, "server/orders.py"))
+        self.assertFalse(T.branch_exists(root, b1))
+        self.assertEqual(T.git_out(root, "config", "--get-regexp", r"^branch\.feat/orders-list\.", check=False), "")
 
         # a big change (dependency manifest) is auto-promoted, then gated on review
-        git(be, "switch", "-q", "-c", "work/0001/backend/deps", "prompt/0001-orders")
+        wt, b2 = dispatch.prepare_branch(root, cfg, "backend", "Flask dependency", prompt, "0001", genv)
+        self.assertEqual(b2, "feat/flask-dependency")
         (be / "server/requirements.txt").write_text("flask\n")
         (be / ".agents/backend/changes.yaml").write_text(T.yaml_dump({"changes": [
-            {"id": "be-0001", "class": "medium", "branch": "work/0001/backend/orders-api", "status": "merged",
+            {"id": "be-0001", "class": "medium", "branch": b1, "status": "merged",
              "summary": "orders list", "why_safe": "new module"},
-            {"id": "be-0002", "class": "medium", "branch": "work/0001/backend/deps", "status": "active",
+            {"id": "be-0002", "class": "medium", "branch": b2, "status": "active",
              "summary": "add flask", "why_safe": "x"}]}))
         git(be, "add", ".")
-        git(be, "commit", "-q", "-m", "feat(server): add flask", env=ident)
+        git(be, "commit", "-q", "-m", "Add Flask to the server dependencies", env=ident)
         r = self.m("land", env=wenv, cwd=be)
         self.assertIn("AUTO-PROMOTED TO BIG", r.stderr)
-        txt = (be / ".agents/backend/changes.yaml").read_text().replace("class: medium\n    branch: work/0001/backend/deps",
-                                                                        "class: big\n    branch: work/0001/backend/deps")
+        txt = (be / ".agents/backend/changes.yaml").read_text().replace(f"class: medium\n    branch: {b2}",
+                                                                        f"class: big\n    branch: {b2}")
         (be / ".agents/backend/changes.yaml").write_text(txt)
-        git(be, "commit", "-q", "-am", "chore(backend): be-0002 is big", env=ident)
+        git(be, "commit", "-q", "-am", "Mark the Flask change as big", env=ident)
         r = self.m("land", env=wenv, cwd=be)
         self.assertIn("AWAITING_REVIEW", r.stderr)
-        # ownership: backend touching web/ is refused
-        git(be, "switch", "-q", "-c", "work/0001/backend/oops", "prompt/0001-orders")
+        # ownership: backend touching web/ is refused (on a branch the worker made itself, which land adopts)
+        git(be, "switch", "-q", "-c", "fix/oops", prompt)
         (be / "web").mkdir()
         (be / "web/x.js").write_text("x\n")
         git(be, "add", ".")
-        git(be, "commit", "-q", "-m", "feat: oops", env=ident)
+        git(be, "commit", "-q", "-m", "Touch the web app", env=ident)
         r = self.m("land", env=wenv, cwd=be)
         self.assertIn("owned by frontend", r.stderr)
-        git(be, "switch", "-q", "work/0001/backend/deps")
-        git(root, "branch", "-D", "work/0001/backend/oops")
+        self.assertEqual(T.branch_role(root, "fix/oops"), "backend")
+        git(be, "switch", "-q", b2)
+        git(root, "branch", "-D", "fix/oops")
 
         # Architect reviews be-0002 (pinned patch id) and lands its records
-        pid = M.P.compute(root, cfg, "prompt/0001-orders", "work/0001/backend/deps")
+        pid = M.P.compute(root, cfg, prompt, b2)
         (arch / ".agents/architect/reviews.yaml").write_text(T.yaml_dump({"approved_contract_sha": None, "reviews": {
             "be-0001": {"verdict": "reviewed-ok", "notes": "fine"},
-            "be-0002": {"verdict": "reviewed-ok", "commit_sha": T.rev(root, "work/0001/backend/deps"), "patch_id": pid}}}))
-        self.assertEqual(self.m("commit-records", "-m", "docs(architect): review be-0002").returncode, 0)
+            "be-0002": {"verdict": "reviewed-ok", "commit_sha": T.rev(root, b2), "patch_id": pid}}}))
+        self.assertEqual(self.m("commit-records", "-m", "Review the Flask dependency").returncode, 0)
         r = self.m("land", "--role", "architect")
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(T.current_branch(arch), "feat/orders-api-notes")
         r = self.m("land", env=wenv, cwd=be)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
         # close: record must be done first
         r = self.m("close-prompt")
         self.assertIn("not 'done'", r.stderr)
-        rec.write_text("# Prompt 0001: Orders\nStatus: done\nBranch: prompt/0001-orders\n\n## Summary\nOrders API.\n")
-        self.m("commit-records", "-m", "docs(architect): prompt 0001 done")
+        rec.write_text("# Prompt 0001: Add orders API\nStatus: done\nBranch: feat/orders-api\n\n## Summary\nOrders API.\n")
+        self.m("commit-records", "-m", "Close the orders API plan")
         r = self.m("close-prompt")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertFalse(T.branch_exists(root, "prompt/0001-orders"))
+        self.assertFalse(T.branch_exists(root, prompt))
+        self.assertEqual(T.work_branches(root, cfg, "0001"), [])
         subj = git(root, "log", "-1", "--format=%s", "dev")
-        self.assertEqual(subj, "Prompt 0001: Orders")
+        self.assertEqual(subj, "Add orders API")
         self.assertEqual(len(git(root, "log", "-1", "--format=%P", "dev").split()), 2)  # a real merge commit
         self.assertTrue((root / "server/orders.py").exists())  # root on dev advanced cleanly
-        self.assertEqual(T.current_branch(arch), M.IDLE_RECORDS)
+        self.assertEqual(T.current_branch(arch), T.IDLE_RECORDS)
         self.assertIn("Merge dev into main?", r.stdout)
+        # no Trio jargon in any branch or commit subject
+        for b in T.all_heads(root):
+            self.assertNotRegex(b, r"prompt|work/|\d{4}", b)
+        for line in git(root, "log", "--format=%s", "dev").splitlines():
+            self.assertNotRegex(line, r"(?i)prompt|\b\d{4}\b|be-\d|architect", line)
 
         # release needs --yes; then main gets one --no-ff merge, root untouched
         self.assertNotEqual(self.m("release").returncode, 0)
         r = self.m("release", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(git(root, "log", "-1", "--format=%s", "main"), "Release: prompt 0001")
+        self.assertEqual(git(root, "log", "-1", "--format=%s", "main"), "Release: Add orders API")
+        self.assertIn("## Add orders API", git(root, "log", "-1", "--format=%b", "main"))
         self.assertEqual(T.current_branch(root), "dev")
 
         # a human hotfix on main is synced into dev
@@ -305,7 +329,8 @@ class FlowTests(unittest.TestCase):
         try:
             w = trio_role.resolve({"cwd": str(be)})
             self.assertTrue(w.is_worker)
-            git(be, "switch", "-q", "-c", "work/0002/backend/x", "dev")
+            git(be, "switch", "-q", "-c", "feat/backend-x", "dev")
+            T.mark_branch(root, "feat/backend-x", "0002", "backend")
             blocked = [
                 "git push origin HEAD",
                 "git push --force",
@@ -330,6 +355,7 @@ class FlowTests(unittest.TestCase):
                 "sed -i s/a/b/ .agents/frontend/README.md",
                 "python dispatch.py frontend --task t",
                 "git update-ref refs/heads/dev HEAD",
+                f"git branch -D {T.IDLE_RECORDS}",  # Architect's branch
             ]
             for c in blocked:
                 self.assertIsNotNone(guard_shell.check(w, cfg, c, str(be)), c)
@@ -343,7 +369,7 @@ class FlowTests(unittest.TestCase):
                 f'python "{SCRIPTS / "merge.py"}" land',
                 "git log --oneline -5",
                 "cat .agents/trio.yaml",
-                "git diff prompt/0001-orders...HEAD",
+                "git diff dev...HEAD",
                 "echo done 2>&1",
                 "npm install",
             ]
@@ -357,7 +383,7 @@ class FlowTests(unittest.TestCase):
             self.assertIsNone(enforce_ownership.check(w, cfg, str(be / "server/x.py")))
             self.assertIsNone(enforce_ownership.check(w, cfg, str(be / ".agents/runtime/exit.json")))
             git(be, "switch", "-q", "--detach", "dev")
-            git(root, "branch", "-D", "work/0002/backend/x")
+            git(root, "branch", "-D", "feat/backend-x")
         finally:
             for k in ("TRIO_ROLE", "TRIO_WORKTREE", "TRIO_PROJECT_ROOT"):
                 os.environ.pop(k, None)
@@ -365,9 +391,9 @@ class FlowTests(unittest.TestCase):
         self.assertIsNone(guard_tools.check(a, "Agent", {"subagent_type": "Explore"}))
         self.assertIsNotNone(guard_tools.check(a, "Agent", {"subagent_type": "general-purpose"}))
         # Architect runs git directly on everything except main (root is on dev here)
-        for c in ["git merge --no-ff prompt/0001-orders", "git commit -m 'chore: x'", "git rebase dev",
-                  "git branch -D work/0002/backend/x", "git switch -c prompt/0009-x dev", "git push origin dev",
-                  "git push -u origin prompt/0009-x", "git worktree add .agents/runtime/tmp/x dev",
+        for c in ["git merge --no-ff feat/orders-api", "git commit -m 'Add x'", "git rebase dev",
+                  "git branch -D feat/backend-x", "git switch -c feat/x dev", "git push origin dev",
+                  "git push -u origin feat/x", "git worktree add .agents/runtime/tmp/x dev",
                   "git update-ref refs/heads/dev HEAD", "git reset --hard HEAD~1", "git -C .agents/wt/arch commit -m x",
                   "git log --oneline", "git -C .agents/wt/be log -3"]:
             self.assertIsNone(guard_shell.check(a, cfg, c, str(root)), c)
@@ -416,6 +442,58 @@ class FlowTests(unittest.TestCase):
         self.assertIsNotNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "config.py"}" apply', str(root)))
         self.assertIsNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "merge.py"}" close-prompt', str(root)))
         self.assertIsNone(guard_shell.check(a, cfg, "git -C .agents/wt/arch log -3", str(root)))
+
+
+class BranchNameTests(unittest.TestCase):
+    def test_names_describe_the_change(self):
+        self.assertEqual(T.branch_name("Add login form validation"), "feat/login-form-validation")
+        self.assertEqual(T.branch_name("Fix the login redirect loop"), "fix/login-redirect-loop")
+        self.assertEqual(T.branch_name("Refactor order totals"), "refactor/order-totals")
+        self.assertEqual(T.branch_name("Document the API"), "docs/api")
+        self.assertEqual(T.branch_name("Dark mode"), "feat/dark-mode")
+        self.assertEqual(T.branch_name("Add"), "feat/add")
+        self.assertEqual(T.branch_name("Ünïcode ✓ stuff!!"), "feat/n-code-stuff")
+        long = T.branch_name("Add a very long description of the change that goes on and on and on")
+        self.assertLessEqual(len(long.split("/", 1)[1]), 40)
+        self.assertFalse(long.endswith("-"))
+        self.assertEqual(T.branch_name("login form", "fix"), "fix/login-form")
+        self.assertEqual(dispatch.worker_branch_name("fix/login-redirect", "redirect handler", "backend"),
+                         "fix/redirect-handler")
+        self.assertEqual(dispatch.worker_branch_name("feat/login-form", "Add login form", "frontend"),
+                         "feat/login-form-fe")
+        self.assertEqual(M.change_title("Prompt 0007: add login form"), "Add login form")
+        self.assertEqual(M.branch_title("feat/login-form"), "Login form")
+
+    def test_unique_and_legacy(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            git(d, "init", "-q", "-b", "main")
+            git(d, "commit", "-q", "--allow-empty", "-m", "init",
+                env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                     "GIT_COMMITTER_EMAIL": "t@t"})
+            self.assertEqual(T.unique_branch(d, "feat/login"), "feat/login")
+            for b in ("feat/login", "feat/login-2", "fix", "prompt/0003-old-name", "work/0003/backend/old-api",
+                      "work/0000/architect/records"):
+                git(d, "branch", b)
+            self.assertEqual(T.unique_branch(d, "feat/login"), "feat/login-3")
+            self.assertEqual(T.unique_branch(d, "FEAT/Login"), "FEAT/Login-3")  # case-insensitive, as on Windows
+            self.assertEqual(T.unique_branch(d, "fix/x"), "fix-x")           # 'fix' exists: fix/x cannot
+            self.assertEqual(T.unique_branch(d, "feat"), "feat-2")           # feat/ is a folder of branches
+            self.assertTrue(T.valid_branch_name(d, "feat/login"))
+            self.assertFalse(T.valid_branch_name(d, "feat/..bad"))
+            # branches named the pre-4.4 way are adopted
+            self.assertEqual(T.open_prompt(d), "prompt/0003-old-name")
+            self.assertEqual(T.prompt_number(d, "prompt/0003-old-name"), "0003")
+            self.assertEqual(T.work_branches(d, None, "0003", "backend"), ["work/0003/backend/old-api"])
+            self.assertEqual(T.idle_records(d), "work/0000/architect/records")
+            # a user's own branch is never Trio's
+            self.assertIsNone(T.branch_role(d, "feat/login"))
+            # deleting a branch drops its bookkeeping
+            git(d, "branch", "-D", "prompt/0003-old-name")
+            self.assertIsNone(T.open_prompt(d))
+            self.assertNotIn("prompt/0003-old-name", T.git_out(d, "config", "--list"))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 class HookProcessTests(unittest.TestCase):

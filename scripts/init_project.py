@@ -26,9 +26,6 @@ import config as C  # noqa: E402
 import scan_tools  # noqa: E402
 import dispatch  # noqa: E402
 
-IDLE_RECORDS = "work/0000/architect/records"
-
-
 def prerequisites() -> tuple[list[str], list[str]]:
     ok, bad = [], []
     g = shutil.which("git")
@@ -153,7 +150,7 @@ def main():
                 print(f"could not switch the root to {a.dev}: {r.stderr.strip()}", file=sys.stderr)
                 return 1
             cur = a.dev
-        msg = f"chore(trio): initialize .agents (Trio {T.plugin_version()})"
+        msg = f"Set up Trio in .agents/ (plugin {T.plugin_version()})"
         if cur == a.dev:
             render_skeleton(root, cfg)
             T.git(root, "add", "-f", ".agents")
@@ -186,7 +183,7 @@ def main():
         print(f"worktree {role}: {wt}")
     arch = T.worktree_path(root, cfg, "architect")
     if T.current_branch(arch) is None and not T.open_prompt(root, cfg):
-        T.git(arch, "switch", "-C", IDLE_RECORDS, a.dev)
+        T.switch_idle_records(arch, root, a.dev)
     remote = T.remote_of(cfg)
     if remote:
         T.retry(lambda: T.git(root, "push", "-u", remote, a.dev), attempts=4, delay=2)

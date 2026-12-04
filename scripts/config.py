@@ -41,8 +41,7 @@ def default_config(main="main", dev="dev", remote="none") -> dict:
     return {
         "schema_version": T.SCHEMA_VERSION,
         "plugin_min_version": T.plugin_version(),
-        "git": {"main_branch": main, "dev_branch": dev, "prompt_prefix": "prompt/", "work_prefix": "work/",
-                "prompt_merge": "no-ff", "remote": remote, "autocrlf": "false"},
+        "git": {"main_branch": main, "dev_branch": dev, "prompt_merge": "no-ff", "remote": remote, "autocrlf": "false"},
         "models": {"architect": "opus", "backend": "sonnet", "frontend": "sonnet", "architect-ops": "sonnet"},
         "worktrees": {"root": ".agents/wt", "names": dict(T.DEFAULT_WT_NAMES)},
         "ownership": copy.deepcopy(BASE_OWNERSHIP),
@@ -137,7 +136,7 @@ def main():
     p.add_argument("--reason", default="")
     sp.add_parser("diff")
     p = sp.add_parser("apply")
-    p.add_argument("--message", default="chore(trio): update trio.yaml")
+    p.add_argument("--message", default="Update Trio settings (.agents/trio.yaml)")
     sp.add_parser("validate")
     a = ap.parse_args()
     root = T.find_project_root()

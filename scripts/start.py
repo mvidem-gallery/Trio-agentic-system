@@ -44,13 +44,18 @@ def repair_worktrees(root, cfg, out):
     if T.current_branch(arch) is None:
         p = T.open_prompt(root, cfg)
         if p:
-            rb = M.records_branch(cfg, T.prompt_number(p, cfg))
-            T.git(arch, "switch", rb, check=False) if T.branch_exists(root, rb) else T.git(arch, "switch", "-c", rb, p)
-        else:
-            if T.branch_exists(root, M.IDLE_RECORDS):
-                T.git(arch, "switch", M.IDLE_RECORDS, check=False)
+            num = T.prompt_number(root, p)
+            rb = M.records_branch(root, num)
+            if rb:
+                T.git(arch, "switch", rb, check=False)
             else:
-                T.git(arch, "switch", "-c", M.IDLE_RECORDS, cfg["git"]["dev_branch"])
+                T.switch_marked(arch, root, M.new_records_branch(root, cfg, p), p, num, "architect")
+        else:
+            idle = T.idle_records(root)
+            if idle:
+                T.git(arch, "switch", idle, check=False)
+            else:
+                T.switch_idle_records(arch, root, cfg["git"]["dev_branch"])
 
 
 def recover_runtime(root, out):
@@ -168,7 +173,7 @@ def main():
     prompt = T.open_prompt(root, cfg)
     rep.append("## Prompts")
     if prompt:
-        n = T.prompt_number(prompt, cfg)
+        n = T.prompt_number(root, prompt)
         rep.append(f"- OPEN PROMPT from an earlier session: {prompt}; work branches: "
                    + (", ".join(T.work_branches(root, cfg, n)) or "none") + ". Offer to resume it.")
     else:
