@@ -10,6 +10,9 @@ argument-hint: "[--archive] [--delete-dev]"
 Remove Trio from this project. Nothing in the product changes except, if the human wants it, the API contract moving
 to a product path. Arguments given: `$ARGUMENTS`
 
+Write every message to the human in the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`):
+each question to the human is its own 🔴 block, and what will be deleted for good is a 🟡 block.
+
 1. Run `python "${CLAUDE_PLUGIN_ROOT}/scripts/delete_project.py" --plan` and show the plan.
 2. **Contract.** If a contract exists in `.agents/contracts/`, ask whether to move it to a product path (default
    `contracts/openapi.yaml`) and show the product files that reference `.agents/contracts/`; they will need updating.

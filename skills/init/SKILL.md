@@ -43,7 +43,9 @@ Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts`. Arguments given: `$ARGUMENTS`
 5. **Run** `python "${CLAUDE_PLUGIN_ROOT}/scripts/init_project.py" <flags>`. If it prints `NEEDS_CONFIRMATION`, ask the
    human and rerun with the flag it names.
 
-6. **Report** in a short message: what was created (`.agents/`, `dev`, the four worktrees), the build-tool scan
+Write every message to the human in the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`).
+
+6. **Report** in a short message (🟢 what was created, 🔴 next steps, 🟡 scan findings): what was created (`.agents/`, `dev`, the four worktrees), the build-tool scan
    findings with their one-line fixes (these are proposals; Trio never edits product configs on its own), the optional
    user-level VS Code snippet, the recommended GitHub settings if a remote is set, and the next step:
    start Claude Code in automatic permission mode (`claude --permission-mode bypassPermissions`) and run `/trio:start`.

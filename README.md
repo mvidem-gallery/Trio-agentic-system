@@ -33,6 +33,13 @@ main  ← you only (a PR, or a local merge on your yes)
   role's paths or worktree, git operations on protected branches, force pushes, PR merges, global installs, network
   tools and paths outside the project. Hooks are an early warning, not a wall; CI becomes the binding gate in phase 2.
 
+## Messages
+
+Trio writes to you in labelled blocks so a result, a question and a warning never blur into one paragraph:
+🟢 **Done**, 🔴 **Action needed**, 🟡 **Important**, ⚪ **Info**, ⛔ **Blocked**. The marker only labels the block; the
+text stays plain. The format works in the Claude Code terminal and in chat apps such as Telegram. See
+[skills/messages/SKILL.md](skills/messages/SKILL.md) for the rules and a before/after example.
+
 ## Requirements (Windows first)
 
 - Git for Windows (Claude Code runs Bash commands in Git Bash)
@@ -67,7 +74,7 @@ For development, load it straight from a checkout: `claude --plugin-dir C:\path\
 ```
 .claude-plugin/plugin.json      manifest (+ marketplace.json for installing from this repo)
 agents/                         architect, backend, frontend, architect-ops role prompts
-skills/                         init, start, status, delete, protocol (shared rules, not a command)
+skills/                         init, start, status, delete, protocol (shared rules), messages (reply format); the last two are not commands
 hooks/hooks.json                SessionStart, PreToolUse (ownership, shell, tools), Stop (exit check)
 scripts/                        all logic, Python standard library only
   trio_lib.py  trio_role.py     shared helpers (mini YAML, schema validation, git), role resolution

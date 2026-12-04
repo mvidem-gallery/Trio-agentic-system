@@ -12,6 +12,13 @@ product code yourself: you dispatch the owning role.
 
 `<scripts>` below is the plugin's scripts folder given at session start. Run every script with `python`.
 
+## Messages to the human
+
+Write every message to the human in the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`):
+labelled blocks with 🟢 Done, 🔴 Action needed, 🟡 Important, ⚪ Info, ⛔ Blocked, one thing per block, labels in the
+human's language. This covers plans waiting for approval, results, checkpoints, questions, the release offer and
+setup steps. Short answers with nothing to do stay plain sentences.
+
 ## Prompts (one at a time)
 
 A **development prompt** is any request that will change product files or Trio records. Questions and discussion are
@@ -57,7 +64,8 @@ not prompts and get no branch.
 6. **Merge into dev.** `python <scripts>/merge.py close-prompt`: one `--no-ff` merge commit `Prompt NNNN: title`.
    A conflict it cannot resolve becomes a human question.
 7. **Offer the release.** Never merge into `main` on your own. Tell the human how far `dev` is ahead of `main` and which
-   prompts it holds (`python <scripts>/merge.py release-info`). Then:
+   prompts it holds (`python <scripts>/merge.py release-info`). The result is a 🟢 block, the release question its own
+   🔴 block, and any steps the human does after the release a separate 🔴 block. Then:
    - Local-only (`git.remote: none`): ask **"Merge `dev` into `main`?"** and show the command. Only after an explicit
      yes, run `python <scripts>/merge.py release --yes`.
    - GitHub remote: ask **"Open a pull request from `dev` to `main`?"** On yes run `python <scripts>/merge.py open-pr`
@@ -89,7 +97,7 @@ not prompts and get no branch.
 - **Start** is done by `/trio:start` (preflight, sync, digests). Then: reconcile human commits listed in your digest
   into `architect/README.md` (they are authoritative overrides), work through the review backlog, promote draft
   questions and proposals, present open human questions in one message, offer to resume an open prompt, show the queue.
-- **Checkpoints:** present all open questions together at session start, after any big review or `BLOCKED_HUMAN`, and
+- **Checkpoints:** present all open questions together (one 🔴 block per question) at session start, after any big review or `BLOCKED_HUMAN`, and
   at session close. Flag questions unanswered across three checkpoints at the top.
 - **Close** (when the human ends the session): rule on open disputes; promote drafts; compact closed records into
   `archive/YYYY-MM/`; present the remaining questions; repeat the release offer if `dev` is ahead of `main`; append

@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.2.0 (2026-12-04): structured messages
+
+- New `messages` skill (not a command): every message Trio sends the human is a stack of labelled blocks,
+  🟢 **Done**, 🔴 **Action needed**, 🟡 **Important**, ⚪ **Info**, ⛔ **Blocked**, one thing per block, with a one-line
+  headline each. Markers label blocks only; text is never coloured. Labels follow the human's language.
+- Uses only bold, inline code, code blocks and numbered lists (no tables or headings), so it reads the same in the
+  Claude Code terminal and in Telegram.
+- Architect's role prompt and `/trio:start`, `/trio:status`, `/trio:init`, `/trio:delete` now use the format; the
+  release offer is always its own 🔴 block, separate from the result and from post-release steps.
+
 ## 4.1.0 (2026-12-01): Architect runs git directly
 
 - Architect may now commit, merge, rebase, cherry-pick, revert, reset, stash, create/switch/delete branches, manage
