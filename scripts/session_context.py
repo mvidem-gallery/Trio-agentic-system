@@ -27,9 +27,15 @@ def _read(p: Path, limit=60000) -> str:
 
 
 def protocol_text() -> str:
-    txt = _read(T.PLUGIN_ROOT / "skills" / "protocol" / "SKILL.md")
+    """The protocol skill body plus its record formats (references/records.md), which workers need inline."""
+    base = T.PLUGIN_ROOT / "skills" / "protocol"
+    txt = _read(base / "SKILL.md")
     if txt.startswith("---"):
         txt = txt.split("---", 2)[-1]
+    records = _read(base / "references" / "records.md").strip()
+    if records:
+        body = records.split("\n", 1)[-1].strip()  # drop the file's own "# ..." title
+        txt = txt.strip() + "\n\n## Record formats (references/records.md)\n\n" + body
     return txt.strip()
 
 

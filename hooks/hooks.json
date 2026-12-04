@@ -3,7 +3,7 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session_context.py"], "timeout": 30 }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/session_context.py\"", "timeout": 30 }
         ]
       }
     ],
@@ -11,26 +11,26 @@
       {
         "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
-          { "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/enforce_ownership.py"], "timeout": 30 }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/enforce_ownership.py\"", "timeout": 30 }
         ]
       },
       {
         "matcher": "Bash|PowerShell",
         "hooks": [
-          { "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/guard_shell.py"], "timeout": 30 }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/guard_shell.py\"", "timeout": 30 }
         ]
       },
       {
         "matcher": "Agent|Task|SendMessage",
         "hooks": [
-          { "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/guard_tools.py"], "timeout": 30 }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/guard_tools.py\"", "timeout": 30 }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/validate_exit.py"], "timeout": 60 }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/validate_exit.py\"", "timeout": 60 }
         ]
       }
     ]

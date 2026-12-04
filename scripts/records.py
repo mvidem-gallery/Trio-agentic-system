@@ -1,4 +1,4 @@
-"""Readers for Trio's tracked records (formats are defined in skills/protocol/SKILL.md)."""
+"""Readers for Trio's tracked records (formats: skills/protocol/SKILL.md and skills/protocol/references/records.md)."""
 from __future__ import annotations
 
 import re

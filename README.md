@@ -43,7 +43,8 @@ text stays plain. The format works in the Claude Code terminal and in chat apps 
 ## Requirements (Windows first)
 
 - Git for Windows (Claude Code runs Bash commands in Git Bash)
-- Python 3.9+ from python.org (`python` must be on PATH; scripts use the standard library only)
+- Python 3.9+ (`python` or `python3` on PATH; scripts use the standard library only). Hooks start Python through
+  `scripts/py.sh`, which prefers `python3`, skips the Windows Store stub and falls back to `python`.
 - Claude Code CLI, **signed in** (`claude auth login`). Workers are separate CLI processes and cannot use the Claude
   desktop app's sign-in. If `claude` is not on PATH, Trio finds the desktop app's bundled CLI, or set `TRIO_CLAUDE_BIN`.
 - Recommended: Windows long paths enabled (`/trio:init` checks and tells you how)
@@ -75,10 +76,12 @@ For development, load it straight from a checkout: `claude --plugin-dir C:\path\
 .claude-plugin/plugin.json      manifest (+ marketplace.json for installing from this repo)
 agents/                         architect, backend, frontend, architect-ops role prompts
 skills/                         init, start, status, delete, protocol (shared rules), messages (reply format); the last two are not commands
+skills/protocol/references/     records.md: changes.yaml, exit.json and corrections templates
 hooks/hooks.json                SessionStart, PreToolUse (ownership, shell, tools), Stop (exit check)
 scripts/                        all logic, Python standard library only
   trio_lib.py  trio_role.py     shared helpers (mini YAML, schema validation, git), role resolution
   enforce_ownership.py  guard_shell.py  guard_tools.py  validate_exit.py  session_context.py   hooks
+  py.sh                         hook launcher: finds Python 3 (python3, else python)
   dispatch.py                   starts a worker as its own headless claude process
   merge.py                      open-prompt, land, close-prompt, sync-main, release, open-pr, ...
   build_digests.py  patch_id.py  migrate.py  scan_tools.py  config.py  queue_cmd.py

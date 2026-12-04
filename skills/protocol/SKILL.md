@@ -1,6 +1,6 @@
 ---
 name: protocol
-description: Shared Trio rules every role follows (ownership, branches, exit signals, change classification, record formats, disputes, corrections, questions, proposals). Loaded automatically for Trio workers and by /trio:start; not a user command.
+description: Shared Trio rules every role follows (ownership, branches, exit signals, change classification, record formats, disputes, corrections, questions, proposals). Auto-loads when a Trio worker starts or when /trio:start runs; not a user command.
 user-invocable: false
 ---
 
@@ -10,7 +10,7 @@ Trio is three stateless roles on one git repository: **Architect**, **Backend**,
 for infra and E2E. All durable state lives in tracked files under `.agents/`. Conversation history is not memory:
 if it is not committed, it did not happen.
 
-Scripts live in the plugin's `scripts/` folder (the path is given at session start). Call them with `python`.
+Scripts live in the plugin's `scripts/` folder (the path is given at session start). Call them with `python` (`python3` where `python` is missing or is Python 2).
 
 ## 1. One writer per path
 
@@ -75,18 +75,7 @@ Register every **big** and **medium** change in your own `changes.yaml`. Choose 
 `merge.py land` auto-promotes to big when the diff touches the contract, migrations, auth/security/guards, dependency
 manifests or lockfiles, exceeds `limits.big_lines` / `limits.big_files`, or claims trivial while changing runtime source.
 
-`changes.yaml`:
-
-```yaml
-changes:
-  - id: be-0042            # be-, fe- or ops- + 4 digits, never reused
-    class: big             # big | medium
-    branch: work/0007/backend/orders-endpoint
-    status: active         # active | merged | reverted | abandoned
-    prompt: "0007"
-    summary: Add POST /orders endpoint
-    why_safe: null         # required for medium
-```
+The `changes.yaml` entry format is in [records](references/records.md).
 
 ## 5. Contract first (features with API changes)
 
@@ -98,22 +87,7 @@ changes:
 ## 6. Exit signal (workers)
 
 Every run ends by writing `<worktree>/.agents/runtime/exit.json` (git-ignored) with a clean working tree. The Stop hook
-refuses to let you stop otherwise.
-
-```json
-{
-  "role": "backend",
-  "run_id": "<from the session context>",
-  "state": "DONE",
-  "prompt_id": "0007",
-  "branch": "work/0007/backend/orders-endpoint",
-  "head_sha": "<git rev-parse HEAD>",
-  "change_ids": ["be-0042"],
-  "summary": "One paragraph of what was done.",
-  "questions": [".agents/backend/questions/draft-db-index.md"],
-  "next": "What you would do next if re-dispatched."
-}
-```
+refuses to let you stop otherwise. The fields are in [records](references/records.md).
 
 `state`: `DONE` (landed into the prompt branch) · `AWAITING_REVIEW` (big change ready, or cap reached) ·
 `BLOCKED_HUMAN` (only work depending on an open human question remains) · `BLOCKED_DISPUTE` (waiting on a ruling) ·
@@ -140,16 +114,8 @@ refuses to let you stop otherwise.
 
 ## 8. Corrections
 
-When a note in another role's file is wrong, log in **your own** `corrections.md`:
-
-```
-## C-0004: architect README says orders use UUIDs
-Kind: request
-Owner: architect
-Target: .agents/architect/README.md#shared-facts
-Status: open
-What is wrong / what is true: ...
-```
+When a note in another role's file is wrong, log a `Kind: request` entry in **your own** `corrections.md`
+(format: [records](references/records.md)).
 
 The owner fixes its file and logs `Kind: fix`, `Fixes: <role>/C-0004`, `Commit: <sha>` in its own `corrections.md`.
 Code and passing tests beat notes. If a test encodes the same wrong assumption, check the plan or escalate.
@@ -172,3 +138,8 @@ Code and passing tests beat notes. If a test encodes the same wrong assumption, 
 - On a new dispatch, check `notes/` and `changes.yaml` for unfinished entries: finish them or mark them `abandoned`
   with a one-line reason.
 - Workers never spawn subagents and never message other sessions. All coordination goes through tracked records.
+
+## Related
+
+- Record templates: [records](references/records.md) (`changes.yaml`, `exit.json`, corrections).
+- How Architect writes to the human: the [messages](../messages/SKILL.md) skill (skills/messages).

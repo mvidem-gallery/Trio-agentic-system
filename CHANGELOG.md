@@ -1,5 +1,27 @@
 # Changelog
 
+## 4.3.0 (2026-12-04): PluginEval fixes
+
+- Hooks start Python through `scripts/py.sh`: `python3` first (the Windows Store stub is skipped), then `python`.
+  Machines with only `python3` no longer lose ownership enforcement. Exit codes pass through, so exit 2 still blocks.
+  Checked live on Windows (Claude Code 2.1.335): the SessionStart hook runs through the launcher.
+- `.gitattributes` keeps `*.sh` at LF.
+- Skills tell the model to use `python3` where `python` is missing, and to show the output and stop on a non-zero exit.
+- `/trio:start`, `/trio:status`, `/trio:init`, `/trio:delete` now have Usage, Input, Steps, Output format (a message
+  template), Troubleshooting and Related sections, and "Use when ..." trigger text.
+  - start: a table of preflight results and what to do with each, and the exact model line the preflight prints.
+  - init: offers `--repair` when Trio is already set up; tables for exit codes and `NEEDS_CONFIRMATION` reasons.
+  - delete: `--archive` and `--delete-dev` in the arguments pre-answer their questions but stay in the final list;
+    any decline stops with nothing deleted.
+  - status: flagged items (disputes, human questions, review caps) first.
+- protocol: the `changes.yaml`, `exit.json` and corrections templates moved to `skills/protocol/references/records.md`.
+  Workers still get them: the SessionStart hook appends the file to the injected protocol.
+- protocol and messages descriptions say when they auto-load.
+- Agents use a `tools:` allowlist instead of `disallowedTools:`. Workers: Read, Write, Edit, MultiEdit, NotebookEdit,
+  Glob, Grep, Bash, PowerShell, WebFetch, WebSearch, TodoWrite, ToolSearch, Skill (no Agent, Task, SendMessage, and
+  no MCP tools). Architect adds Agent. `dispatch.py` still passes `--disallowedTools Agent Task SendMessage`.
+- PluginEval 0.1.6 static score: 47.2 (no badge, 4 flags) → 77.7 (Silver, 0 flags).
+
 ## 4.2.0 (2026-12-04): structured messages
 
 - New `messages` skill (not a command): every message Trio sends the human is a stack of labelled blocks,

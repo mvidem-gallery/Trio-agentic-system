@@ -431,6 +431,35 @@ class HookProcessTests(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    @unittest.skipUnless(shutil.which("sh"), "needs sh (Git Bash on Windows)")
+    def test_hook_commands_run_through_launcher(self):
+        """Every hooks.json command runs via scripts/py.sh, and exit codes (2 = block) pass through it."""
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text("utf-8"))["hooks"]
+        cmds = [h["command"] for ev in hooks.values() for m in ev for h in m["hooks"]]
+        self.assertEqual(len(cmds), 5)
+        d = tempfile.mkdtemp()
+        try:
+            for c in cmds:
+                self.assertIn("scripts/py.sh", c)
+                payload = json.dumps({"session_id": "x", "cwd": d, "tool_name": "Bash",
+                                      "tool_input": {"command": "git status", "file_path": d + "/a"}})
+                r = run(["sh", "-c", c], d, env={"CLAUDE_PLUGIN_ROOT": str(ROOT)}, inp=payload)
+                self.assertEqual(r.returncode, 0, c + r.stderr)
+            r = run(["sh", str(SCRIPTS / "py.sh"), "-c", "import sys; sys.exit(2)"], d)
+            self.assertEqual(r.returncode, 2)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class SkillTextTests(unittest.TestCase):
+    def test_worker_protocol_includes_record_formats(self):
+        import session_context
+        txt = session_context.protocol_text()
+        self.assertIn("## 1. One writer per path", txt)
+        self.assertIn("## Record formats", txt)
+        for needle in ("id: be-0042", '"state": "DONE"', "Kind: request"):
+            self.assertIn(needle, txt)
+
 
 if __name__ == "__main__":
     unittest.main()

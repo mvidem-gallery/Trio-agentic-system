@@ -1,6 +1,6 @@
 ---
 name: messages
-description: How Trio writes every message to the human (status reports, release and merge questions, setup steps, warnings) - labelled blocks with colour markers so results, actions and warnings are easy to tell apart. Loaded by /trio:start, /trio:status, /trio:init and /trio:delete; not a user command.
+description: How Trio writes every message to the human (status reports, release and merge questions, setup steps, warnings) - labelled blocks with colour markers so results, actions and warnings are easy to tell apart. Auto-loads when /trio:start, /trio:status, /trio:init or /trio:delete runs, and applies to every Architect message to the human; not a user command.
 user-invocable: false
 ---
 
@@ -103,3 +103,9 @@ without it, saved passwords can't be decrypted.
 ```
 
 (In a real message the push command sits in its own code block inside the 🔴 block.)
+
+## Related
+
+- The [protocol](../protocol/SKILL.md) skill (skills/protocol) holds the rules behind what these messages report.
+- [/trio:start](../start/SKILL.md), [/trio:status](../status/SKILL.md), [/trio:init](../init/SKILL.md) and
+  [/trio:delete](../delete/SKILL.md) each give an output template in this format.
