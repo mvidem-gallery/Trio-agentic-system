@@ -564,8 +564,10 @@ def git(cwd, *args, check=True, env=None, input=None) -> subprocess.CompletedPro
         for i, (k, v) in enumerate(BASE_GIT_CONFIG.items()):
             e[f"GIT_CONFIG_KEY_{i}"] = k
             e[f"GIT_CONFIG_VALUE_{i}"] = v
+    for k in IDENTITY_ENV:  # the human's git config decides who commits, never an inherited override
+        e.pop(k, None)
     if env:
-        e.update(env)
+        e.update({k: v for k, v in env.items() if k not in IDENTITY_ENV})
     r = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True,
                        encoding="utf-8", errors="replace", env=e, input=input)
     if check and r.returncode != 0:
@@ -630,11 +632,80 @@ def checked_out_at(root, branch) -> str | None:
     return None
 
 
-def trio_identity(role: str) -> dict:
-    name = f"trio-{role}"
-    mail = f"{name}@trio.local"
-    return {"GIT_AUTHOR_NAME": name, "GIT_COMMITTER_NAME": name,
-            "GIT_AUTHOR_EMAIL": mail, "GIT_COMMITTER_EMAIL": mail}
+# --------------------------------------------------------------------------
+# Identity
+#
+# Every commit, merge, revert and tag Trio makes carries the human's own git identity: user.name and
+# user.email from their git config, exactly as a commit they made by hand. Trio never sets an author or
+# committer, never writes user.* settings and never adds trailers (Co-Authored-By, Signed-off-by, ...).
+# Trio tells its own commits apart from the human's by where they are (see note_trio_commit), not by name.
+# --------------------------------------------------------------------------
+IDENTITY_ENV = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL")  # identity-guard
+
+
+def git_identity(root) -> tuple[str, str]:
+    """(user.name, user.email) as git config resolves them for this repository."""
+    def get(key):
+        r = git(root, "config", "--get", key, check=False)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    return get("user.name"), get("user.email")
+
+
+def identity_problem(root) -> str | None:
+    """None when the human's git identity is set; otherwise what to tell them. Trio never sets it itself."""
+    name, mail = git_identity(root)
+    missing = []
+    if not name:
+        missing.append("user.name is not set")
+    if not mail:
+        missing.append("user.email is not set")
+    elif "@" not in mail:
+        missing.append(f"user.email '{mail}' is not an email address")
+    if not missing:
+        return None
+    return ("STOP: Trio commits with your own git identity and never invents one, but " + "; ".join(missing) + ".\n"
+            "Set it once in PowerShell (use the name and email of your GitHub account), then run the command again:\n"
+            '  git config --global user.name "Your Name"\n'
+            '  git config --global user.email "you@example.com"')
+
+
+def require_identity(root):
+    """Stop (exit code 5) before Trio makes a commit if the human's git identity is missing."""
+    problem = identity_problem(root)
+    if problem:
+        print(problem, file=sys.stderr)
+        raise SystemExit(5)
+
+
+def trio_commit_log(root) -> Path:
+    return runtime_dir(root) / "trio-commits.txt"
+
+
+def note_trio_commit(root, sha: str):
+    """Remember a commit Trio made directly on the dev or release branch (a merge or a revert), so the
+    digest does not list it as a human commit. Local only: nothing is written into the commit itself."""
+    if sha:
+        with open(trio_commit_log(root), "a", encoding="utf-8") as f:
+            f.write(sha + "\n")
+
+
+def trio_commits(root) -> set[str]:
+    p = trio_commit_log(root)
+    return set(p.read_text("utf-8").split()) if p.is_file() else set()
+
+
+TRAILER_WORDS = re.compile(r"(?im)^\s*(co-authored-by|signed-off-by|claude-session|generated-by)\s*:"  # identity-guard
+                           r"|generated with \[?claude|noreply@anthropic\.com")  # identity-guard
+
+
+def message_problem(root, message: str) -> str | None:
+    """Commit messages carry no trailers and no attribution lines."""
+    if TRAILER_WORDS.search(message or ""):
+        return "it carries an attribution line (a co-author, sign-off or 'generated with' line)"
+    r = git(root, "interpret-trailers", "--parse", check=False, input=message or "")
+    if r.returncode == 0 and r.stdout.strip():
+        return f"it ends in commit trailers ({r.stdout.strip().splitlines()[0]})"
+    return None
 
 
 def git_config_env(cfg, extra: dict | None = None) -> dict:

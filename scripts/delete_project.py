@@ -68,6 +68,7 @@ def main():
         print("REFUSED: there is an open prompt or unlanded work. Confirm with the human and pass --force-open.",
               file=sys.stderr)
         return 1
+    T.require_identity(root)  # the removal is committed as the human; check before changing anything
 
     if a.archive:
         src = T.idle_records(root) or dev
@@ -84,7 +85,7 @@ def main():
         T.git(root, "branch", "-D", b, check=False)
         print(f"deleted branch {b}")
 
-    # commit the removal on dev
+    # commit the removal on dev (as the human's own git identity)
     def remove_in(tree: Path):
         if has_contract and a.move_contract:
             dest = tree / a.move_contract

@@ -106,6 +106,10 @@ def main():
         print("NOT_A_TRIO_PROJECT: no .agents/trio.yaml here. Run /trio:init first.")
         return 1
     cfg = T.load_config(root)
+    problem = T.identity_problem(root)  # every Trio commit carries the human's own git identity
+    if problem:
+        print(problem)
+        return 5
     rep = [f"# Trio preflight ({T.now_iso()})", f"Project: {root}", f"Plugin: {T.plugin_version()}  "
            f"schema: {cfg.get('schema_version')}  remote: {T.remote_of(cfg) or 'none (local-only)'}", ""]
 

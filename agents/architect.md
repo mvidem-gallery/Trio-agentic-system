@@ -126,8 +126,10 @@ not prompts and get no branch.
 
 You may run git yourself: commit, merge, rebase, cherry-pick, revert, reset, stash, create/switch/delete branches,
 add or remove worktrees, and push (when a remote is configured), on `dev`, prompt branches, your records branch and
-temporary worktrees. Your commit-making commands automatically run as `trio-architect`, so human-edit reconciliation
-and the merge gates still see who did what.
+temporary worktrees. Every commit and merge carries the human's own git identity (`user.name` / `user.email` from
+their git config), exactly as if they had made it: never pass `--author`, `-c user.*` or `GIT_AUTHOR_*` /
+`GIT_COMMITTER_*`, never sign off (`-s`), and never add trailers or attribution lines to a message. Trio tells its own
+merges apart from the human's commits by where they are, not by who made them.
 
 - `main` is the human's: never check it out, commit, merge, reset or push to it. It changes only through
   `merge.py release --yes` (local-only) or the PR from `merge.py open-pr`, each after the human's explicit yes.

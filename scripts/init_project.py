@@ -113,6 +113,10 @@ def main():
     if T.norm(top) != T.norm(root):
         print(f"Run init at the repository root ({top}).", file=sys.stderr)
         return 1
+    problem = T.identity_problem(root)  # Trio commits as the human; it never sets user.name / user.email itself
+    if problem:
+        print(problem, file=sys.stderr)
+        return 5
     if not T.rev(root, "HEAD") and not T.branch_exists(root, a.main):
         if not a.initial_commit:
             print(f"NEEDS_CONFIRMATION initial-commit: the repository has no commits. Trio needs one commit on "

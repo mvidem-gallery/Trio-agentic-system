@@ -109,6 +109,7 @@ def proposed_path(root) -> Path:
 
 
 def commit_config_on_dev(root, cfg_text: str, message: str):
+    T.require_identity(root)
     dev = (T.yaml_load(cfg_text) or {}).get("git", {}).get("dev_branch", "dev")
     loc = T.checked_out_at(root, dev)
     if loc:

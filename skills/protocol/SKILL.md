@@ -55,8 +55,11 @@ main  ← human only (PR or local merge on the human's yes)
   branch, worktree, push). Nobody but the human touches `main`, and nobody force-pushes.
 - Commit messages: one short imperative sentence saying what the commit changes, capitalized, no trailing period:
   `Add login form validation`, `Record the orders API change`. No type prefixes, prompt numbers, entry ids
-  (`be-0042`), role names or other Trio terms. Every completed step ends with a commit. The dispatcher sets your git
-  identity (`trio-<role>`); do not change it.
+  (`be-0042`), role names or other Trio terms. Every completed step ends with a commit.
+- Identity: commits use the human's own git identity from their git config, nothing else. Never pass `--author`,
+  `-c user.*`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`, never run `git config user.*`, never sign off (`-s`), and never
+  add trailers or attribution lines (co-author, sign-off, "generated with") to a message. `merge.py land` refuses a
+  commit with another author or committer, or one whose message ends in trailers.
 
 ## 3. Landing your work (workers)
 

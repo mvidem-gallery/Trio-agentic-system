@@ -29,8 +29,12 @@ main  ← you only (a PR, or a local merge on your yes)
   asks "Merge `dev` into `main`?" and merges on your yes; with a GitHub remote it offers to open the `dev` → `main` PR.
   Merging into `main` is always your decision.
 - Hotfixes you commit on `main` are merged into `dev` automatically at the next `/trio:start`.
-- Architect can run git itself (commit, merge, rebase, branches, worktrees, push) on everything except `main`. Its
-  commits run as `trio-architect` automatically, and during a merge it may edit the conflicted files. `merge.py` stays
+- Architect can run git itself (commit, merge, rebase, branches, worktrees, push) on everything except `main`. During a
+  merge it may edit the conflicted files.
+- Every commit, merge and revert Trio makes uses your own git identity (`user.name` / `user.email` from your git
+  config), with no author overrides and no trailers, so only you appear as author and committer. If either is not
+  set, `/trio:init`, `/trio:start` and the dispatcher stop and ask you to set it (Trio never sets it itself):
+  `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`. `merge.py` stays
   the gated path for workers and the normal prompt flow.
 - Workers run fully automatically (`bypassPermissions`). Plugin hooks are the local guard: they block writes outside a
   role's paths or worktree, git operations on protected branches, force pushes, PR merges, global installs, network

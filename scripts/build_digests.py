@@ -31,16 +31,23 @@ def _plan_step(root, ref) -> str:
 
 
 def human_commits(root, cfg, since: str | None) -> list[str]:
+    """Commits made on main or dev by hand. Trio commits as the human too, so it tells them apart by place:
+    Trio's own work reaches main and dev only inside the merges (and reverts) it makes there, which it notes
+    in .agents/runtime/trio-commits.txt. What else sits on the first-parent line of main or dev is the human's."""
     out = []
+    mine = T.trio_commits(root)
     for br in (cfg["git"]["main_branch"], cfg["git"]["dev_branch"]):
         if not T.branch_exists(root, br):
             continue
         rng = f"{since}..{br}" if since and T.rev(root, since) else br
-        log = T.git_out(root, "log", "--no-merges", "--format=%h %an %s", "-n", "30", rng, check=False)
+        log = T.git_out(root, "log", "--first-parent", "--format=%H%x09%h %an %s%x09%an", "-n", "30", rng, check=False)
         for l in log.splitlines():
-            parts = l.split(" ", 2)
-            if len(parts) >= 2 and not parts[1].startswith("trio-") and l not in out:
-                out.append(f"{br}: {l}")
+            full, _, tail = l.partition("\t")
+            rest, _, author = tail.rpartition("\t")
+            if full in mine or author.startswith("trio-"):
+                continue  # Trio's merges; before 4.6 Trio also committed under its own role names
+            if not any(o.split(": ", 1)[1] == rest for o in out):
+                out.append(f"{br}: {rest}")
     return out
 
 

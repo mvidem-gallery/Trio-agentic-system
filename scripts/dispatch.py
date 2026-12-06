@@ -64,8 +64,14 @@ _HOST_PREFIXES = ("CLAUDE_CODE_HOST_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SD
                   "CLAUDE_CODE_EMIT_", "CLAUDE_CODE_ENABLE_SDK_", "CLAUDE_PREVIEW_")
 
 
+# Workers commit with the human's git config identity and add nothing to commit messages: no inherited
+# identity overrides, and Claude Code's own commit/PR attribution switched off for the worker process.
+WORKER_SETTINGS = json.dumps({"includeCoAuthoredBy": False, "attribution": {"commit": "", "pr": ""}})
+
+
 def worker_env(base) -> dict:
-    env = {k: v for k, v in base.items() if k not in _HOST_VARS and not k.startswith(_HOST_PREFIXES)}
+    env = {k: v for k, v in base.items() if k not in _HOST_VARS and not k.startswith(_HOST_PREFIXES)
+           and k not in T.IDENTITY_ENV}
     if base.get("CLAUDE_CODE_DESKTOP_APP_VERSION") or base.get("CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH"):
         env.pop("ANTHROPIC_BASE_URL", None)  # the desktop host's local proxy, not a user setting
     return env
@@ -236,7 +242,8 @@ def main(argv=None):
         return 1
     num = T.prompt_number(root, prompt)
     role = a.role
-    env_git = {**T.trio_identity(role), **T.git_config_env(cfg)}
+    T.require_identity(root)  # workers commit as the human's own git identity; Trio never invents one
+    env_git = T.git_config_env(cfg)
 
     # 1. worktree + branch
     wt, branch = prepare_branch(root, cfg, role, a.title, prompt, num, env_git)
@@ -263,7 +270,7 @@ def main(argv=None):
     model = cfg["models"].get(role) or "sonnet"
     args = [claude or "claude", "-p", "--agent", f"trio:{role}", "--model", str(model),
             "--permission-mode", "bypassPermissions", "--output-format", "stream-json", "--verbose",
-            "--disallowedTools", "Agent", "Task", "SendMessage"]
+            "--disallowedTools", "Agent", "Task", "SendMessage", "--settings", WORKER_SETTINGS]
     if not plugin_installed():
         args += ["--plugin-dir", str(T.PLUGIN_ROOT)]
     env = worker_env(os.environ)

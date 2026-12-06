@@ -81,6 +81,7 @@ the same command with `python3`.
    | 0 | Set up (or already set up) | Report (step 6). If it says Trio is already initialized, offer `--repair`. |
    | 3 | Prerequisites missing | Show the output as printed and stop. |
    | 4 | `NEEDS_CONFIRMATION <reason>` | Ask the human; on yes, rerun with the flag in the table below. |
+   | 5 | `STOP: Trio commits with your own git identity ...` (`user.name` or `user.email` not set) | Show the two `git config --global` commands it prints and stop. Never set them yourself: Trio commits only as the human's own identity. |
    | 1 | Anything else (not the repository root, invalid config, unknown remote, branch missing) | Show the output as printed and stop. |
 
    | `NEEDS_CONFIRMATION` reason | Flag to pass on the rerun |

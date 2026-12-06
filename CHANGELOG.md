@@ -1,5 +1,28 @@
 # Changelog
 
+## 4.6.0 (2026-12-06): commits under your own git identity
+
+- Every commit, merge and revert Trio makes in a project now carries your own git identity, `user.name` and
+  `user.email` from your git config, as author and committer. The per-role identities (`trio-<role>`) are gone,
+  and so is the hook that rewrote Architect's git commands to use one. Only you show up as a contributor.
+- Trio never sets an identity itself. It does not pass `--author` or identity variables, does not write `user.*`
+  config, and strips inherited `GIT_AUTHOR_*` / `GIT_COMMITTER_*` / `EMAIL` variables from its own git calls and
+  from worker processes.
+- New preflight: `/trio:init`, `/trio:start`, the dispatcher and every committing `merge.py` command (plus
+  `config.py apply` and `/trio:delete`) stop with exit code 5 when `user.name` or `user.email` is missing or the
+  email is not an address. The message gives the two `git config --global` commands to run in PowerShell.
+- No trailers or attribution lines in commit messages. Workers start with Claude Code's commit and PR attribution
+  turned off. The shell guard refuses author overrides, `-c user.*`, sign-offs, `--trailer` and attribution lines
+  for every role, Architect included. `merge.py land` and `commit-records` refuse commits with another author or
+  committer, or whose message ends in trailers.
+- The digest still lists human commits for reconciliation. Trio now tells its own merges and reverts on `main`
+  and `dev` apart by recording them in `.agents/runtime/trio-commits.txt` (local, never in the commit) instead of
+  by author name. Older commits under `trio-<role>` names are still skipped.
+- Tests: a scan of the plugin fails on any author override, identity variable, bot address or trailer. Other new
+  tests check that the preflight blocks without an identity and passes with one, that Trio's git ignores inherited
+  identity variables, that worker attribution is off, and that every commit in the end-to-end flow is the human's.
+  The suite no longer reads the machine's global git config.
+
 ## 4.5.0 (2026-12-06): /trio:version
 
 - New `/trio:version` command (read-only): the installed plugin version, the `.agents/` schema it supports, the

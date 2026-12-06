@@ -15,6 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 os.environ["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
+# the tests never see the machine's global git config: each test repository sets its own identity
+_GLOBAL_GITCONFIG = Path(tempfile.mkdtemp(prefix="trio-gitcfg-")) / "gitconfig"
+_GLOBAL_GITCONFIG.write_text("")
+os.environ["GIT_CONFIG_GLOBAL"] = str(_GLOBAL_GITCONFIG)
 
 import trio_lib as T  # noqa: E402
 import trio_role  # noqa: E402
@@ -25,6 +29,7 @@ import config as C  # noqa: E402
 import merge as M  # noqa: E402
 import records as R  # noqa: E402
 import dispatch  # noqa: E402
+import build_digests as D  # noqa: E402
 
 SCRIPTS = ROOT / "scripts"
 PY = sys.executable
@@ -50,6 +55,127 @@ def git(cwd, *a, env=None):
     if r.returncode != 0:
         raise AssertionError(f"git {a}: {r.stderr}")
     return r.stdout.strip()
+
+
+IDENTITY_OVERRIDES = [
+    'git commit --author="Bot <bot@example.com>" -m x',
+    "GIT_AUTHOR_NAME=bot git commit -m x",
+    "$env:GIT_COMMITTER_EMAIL='bot@example.com'; git commit -m x",
+    "git -c user.name=bot commit -m x",
+    "git -c user.email=bot@example.com merge dev",
+    "git commit -s -m x",
+    "git commit --signoff -m x",
+    "git commit --trailer 'Reviewed-by: x' -m x",
+    'git commit -m "Add x" -m "Co-Authored-By: Claude <noreply@example.com>"',
+    'git commit -m "Add x" -m "Generated with [Claude Code](https://claude.com/claude-code)"',
+    "git config user.email bot@example.com",
+]
+
+
+class IdentityTests(unittest.TestCase):
+    """Trio commits only as the human's own git identity and never writes one."""
+
+    # Forms that would put an identity other than the human's on a commit, or add a trailer to it. They match a use
+    # (an option with its value, a variable being set, a trailer with its value), not the docs that forbid them.
+    FORBIDDEN = [
+        r"--author(=|\s+[\"'\w<])|[\"']--author[\"']\s*,",                       # git commit --author=...
+        r"\bGIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)\b[\"']?\]?\s*[=:]",               # env var set, or a dict key
+        r"(?<![\w-])-c\s*[\"']?(user|author|committer)\.(name|email)\s*=|[\"']user\.(name|email)=",
+        r"[\"']config[\"'],\s*(?:[\"']--(?:global|local)[\"'],\s*)?[\"']user\.(name|email)[\"'],\s*[\"'][^\"']",
+        r"(?i)\bgit\s+config\s+(--(global|local|system)\s+)?user\.(name|email)\s+[^\s\"'][^\n]*$",
+        r"trio-(architect|backend|frontend|architect-ops)\b", r"@trio\.local", r"(?i)noreply@", r"\[bot\]",
+        r"(?i)(co-authored-by|signed-off-by|claude-session)\s*:\s*\S", r"(?i)generated with \[?claude",
+        r"--signoff\b", r"--trailer\b", r"includeCoAuthoredBy\"?\s*:\s*true",
+    ]
+    SCANNED = ["scripts", "hooks", "agents", "skills", "templates", "schemas", "README.md", ".claude-plugin"]
+
+    def test_plugin_has_no_identity_overrides_or_trailers(self):
+        import re
+        pats = [re.compile(p, re.M) for p in self.FORBIDDEN]
+        hits = []
+        for entry in self.SCANNED:
+            base = ROOT / entry
+            files = [base] if base.is_file() else [f for f in base.rglob("*") if f.is_file()]
+            for f in files:
+                if f.suffix in (".pyc",) or "__pycache__" in f.parts:
+                    continue
+                for n, line in enumerate(f.read_text("utf-8", errors="replace").splitlines(), 1):
+                    if "identity-guard" in line:  # the detectors themselves
+                        continue
+                    for p in pats:
+                        if p.search(line):
+                            hits.append(f"{f.relative_to(ROOT)}:{n}: {line.strip()[:100]}")
+        self.assertEqual(hits, [], "identity overrides or trailers in the plugin:\n" + "\n".join(hits))
+
+    def test_worker_launch_turns_attribution_off(self):
+        cfg = json.loads(dispatch.WORKER_SETTINGS)
+        self.assertIs(cfg["includeCoAuthoredBy"], False)
+        self.assertEqual(cfg["attribution"], {"commit": "", "pr": ""})
+        env = dispatch.worker_env({"PATH": "x", "GIT_AUTHOR_NAME": "bot", "GIT_COMMITTER_EMAIL": "b@x", "EMAIL": "b@x"})
+        self.assertEqual(env, {"PATH": "x"})
+
+    def test_git_ignores_inherited_identity(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            git(d, "init", "-q", "-b", "main")
+            git(d, "config", "user.name", "Human")
+            git(d, "config", "user.email", "human@example.com")
+            old = {k: os.environ.get(k) for k in T.IDENTITY_ENV}
+            os.environ.update({"GIT_AUTHOR_NAME": "bot", "GIT_COMMITTER_NAME": "bot", "EMAIL": "bot@example.com"})
+            try:
+                T.git(d, "commit", "--allow-empty", "-m", "x", env={"GIT_AUTHOR_EMAIL": "bot@example.com"})
+            finally:
+                for k, v in old.items():
+                    os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+            self.assertEqual(git(d, "log", "-1", "--format=%an <%ae>|%cn <%ce>"),
+                             "Human <human@example.com>|Human <human@example.com>")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_preflight_blocks_without_identity_and_passes_with_it(self):
+        d = Path(tempfile.mkdtemp(prefix="trio-ident-"))
+        try:
+            git(d, "init", "-q", "-b", "main")
+            git(d, "commit", "-q", "--allow-empty", "-m", "init", env={
+                "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "Human",
+                "GIT_CONFIG_KEY_1": "user.email", "GIT_CONFIG_VALUE_1": "human@example.com"})
+            # nothing set: init stops before touching anything, with the PowerShell commands to run
+            self.assertIn("user.name is not set", T.identity_problem(d))
+            r = run([PY, str(SCRIPTS / "init_project.py"), "--remote", "none"], d)
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertIn('git config --global user.name "Your Name"', r.stderr)
+            self.assertIn('git config --global user.email "you@example.com"', r.stderr)
+            self.assertFalse(T.branch_exists(d, "dev"))
+            self.assertFalse((d / ".agents").exists())
+            self.assertNotEqual(run(["git", "config", "--local", "--get-regexp", "^user[.]"], d).returncode, 0)
+            # a placeholder that is not an email address is refused too
+            git(d, "config", "user.name", "Human")
+            git(d, "config", "user.email", "your noreply")
+            self.assertIn("is not an email address", T.identity_problem(d))
+            with self.assertRaises(SystemExit) as cm, redirect_stderr(io.StringIO()):
+                T.require_identity(d)
+            self.assertEqual(cm.exception.code, 5)
+            # set: init goes ahead, and Trio's commits carry exactly that identity
+            git(d, "config", "user.email", "human@example.com")
+            self.assertIsNone(T.identity_problem(d))
+            T.require_identity(d)
+            r = run([PY, str(SCRIPTS / "init_project.py"), "--remote", "none"], d)
+            self.assertNotEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertTrue(T.branch_exists(d, "dev"), r.stdout + r.stderr)
+            self.assertEqual(git(d, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "dev"),
+                             "Human <human@example.com>|Human <human@example.com>")
+            # start.py refuses too once the identity goes away (and Trio never writes it back)
+            git(d, "config", "--unset", "user.email")
+            r = run([PY, str(SCRIPTS / "start.py"), "--session-id", "s1"], d)
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertIn("user.email is not set", r.stdout)
+            self.assertNotEqual(run(["git", "config", "user.email"], d).returncode, 0)
+        finally:
+            def onerr(f, p, e):
+                os.chmod(p, 0o700)
+                f(p)
+            run(["git", "worktree", "prune"], d)
+            shutil.rmtree(d, onerror=onerr)
 
 
 class YamlTests(unittest.TestCase):
@@ -175,6 +301,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(num, "0001")
         rec = arch / ".agents/architect/prompts/0001-orders.md"
         rec.write_text("# Prompt 0001: Add orders API\nStatus: open\nBranch: feat/orders-api\n\n## Summary\n")
+        r = self.m("commit-records", "-m", "Plan the orders API\n\nCo-Authored-By: Claude <x@y>")
+        self.assertIn("message is refused", r.stderr)
         r = self.m("commit-records", "-m", "Plan the orders API")
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.m("open-prompt", "0001", "Add orders API")
@@ -193,8 +321,7 @@ class FlowTests(unittest.TestCase):
 
         # Backend works in its worktree on the branch dispatch.py sets up
         be = T.worktree_path(root, cfg, "backend")
-        ident = T.trio_identity("backend")
-        genv = {**ident, **T.git_config_env(cfg)}
+        genv = T.git_config_env(cfg)
         wt, b1 = dispatch.prepare_branch(root, cfg, "backend", "orders list", prompt, "0001", genv)
         self.assertEqual((b1, T.current_branch(be)), ("feat/orders-list", "feat/orders-list"))
         self.assertEqual(T.work_branches(root, cfg, "0001", "backend"), ["feat/orders-list"])
@@ -203,7 +330,7 @@ class FlowTests(unittest.TestCase):
         (be / "server").mkdir()
         (be / "server/orders.py").write_text("def orders():\n    return []\n")
         git(be, "add", ".")
-        git(be, "commit", "-q", "-m", "Add orders list endpoint", env=ident)
+        git(be, "commit", "-q", "-m", "Add orders list endpoint")
         wenv = {"TRIO_ROLE": "backend", "TRIO_WORKTREE": str(be), "TRIO_PROJECT_ROOT": str(root)}
         # no change entry -> refused
         r = self.m("land", env=wenv, cwd=be)
@@ -213,7 +340,7 @@ class FlowTests(unittest.TestCase):
         (be / ".agents/backend/changes.yaml").write_text(T.yaml_dump({"changes": [
             {"id": "be-0001", "class": "medium", "branch": b1, "status": "merged",
              "summary": "orders list", "why_safe": "new module, no callers"}]}))
-        git(be, "commit", "-q", "-am", "Record the orders list change", env=ident)
+        git(be, "commit", "-q", "-am", "Record the orders list change")
         r = self.m("land", env=wenv, cwd=be)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIsNotNone(T.show_file(root, prompt, "server/orders.py"))
@@ -230,13 +357,13 @@ class FlowTests(unittest.TestCase):
             {"id": "be-0002", "class": "medium", "branch": b2, "status": "active",
              "summary": "add flask", "why_safe": "x"}]}))
         git(be, "add", ".")
-        git(be, "commit", "-q", "-m", "Add Flask to the server dependencies", env=ident)
+        git(be, "commit", "-q", "-m", "Add Flask to the server dependencies")
         r = self.m("land", env=wenv, cwd=be)
         self.assertIn("AUTO-PROMOTED TO BIG", r.stderr)
         txt = (be / ".agents/backend/changes.yaml").read_text().replace(f"class: medium\n    branch: {b2}",
                                                                         f"class: big\n    branch: {b2}")
         (be / ".agents/backend/changes.yaml").write_text(txt)
-        git(be, "commit", "-q", "-am", "Mark the Flask change as big", env=ident)
+        git(be, "commit", "-q", "-am", "Mark the Flask change as big")
         r = self.m("land", env=wenv, cwd=be)
         self.assertIn("AWAITING_REVIEW", r.stderr)
         # ownership: backend touching web/ is refused (on a branch the worker made itself, which land adopts)
@@ -244,12 +371,27 @@ class FlowTests(unittest.TestCase):
         (be / "web").mkdir()
         (be / "web/x.js").write_text("x\n")
         git(be, "add", ".")
-        git(be, "commit", "-q", "-m", "Touch the web app", env=ident)
+        git(be, "commit", "-q", "-m", "Touch the web app")
         r = self.m("land", env=wenv, cwd=be)
         self.assertIn("owned by frontend", r.stderr)
         self.assertEqual(T.branch_role(root, "fix/oops"), "backend")
         git(be, "switch", "-q", b2)
         git(root, "branch", "-D", "fix/oops")
+        # identity: a commit under any other author or committer, or with trailers, never lands
+        git(be, "switch", "-q", "-c", "fix/bot-commit", prompt)
+        (be / "server/bot.py").write_text("x = 1\n")
+        git(be, "add", ".")
+        git(be, "commit", "-q", "-m", "Add bot module", env={"GIT_AUTHOR_NAME": "some-bot",
+                                                            "GIT_AUTHOR_EMAIL": "bot@example.com"})
+        r = self.m("land", env=wenv, cwd=be)
+        self.assertIn("not your git identity 'Human <human@example.com>'", r.stderr)
+        git(be, "commit", "-q", "--amend", "--reset-author", "-m", "Add bot module\n\nCo-Authored-By: Bot <b@x>")
+        r = self.m("land", env=wenv, cwd=be)
+        self.assertIn("message is refused", r.stderr)
+        git(be, "commit", "-q", "--amend", "-m", "Add bot module\n\nSigned-off-by: Human <human@example.com>")
+        self.assertIn("message is refused", self.m("land", env=wenv, cwd=be).stderr)
+        git(be, "switch", "-q", b2)
+        git(root, "branch", "-D", "fix/bot-commit")
 
         # Architect reviews be-0002 (pinned patch id) and lands its records
         pid = M.P.compute(root, cfg, prompt, b2)
@@ -291,6 +433,13 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(git(root, "log", "-1", "--format=%s", "main"), "Release: Add orders API")
         self.assertIn("## Add orders API", git(root, "log", "-1", "--format=%b", "main"))
         self.assertEqual(T.current_branch(root), "dev")
+        idents = set(git(root, "log", "--all", "--format=%an <%ae>|%cn <%ce>").splitlines())
+        self.assertEqual(idents, {"Human <human@example.com>|Human <human@example.com>"})
+        self.assertEqual(git(root, "log", "--all", "--format=%(trailers)").strip(), "")
+        # Trio's own merges are not reported as human commits
+        hc = "\n".join(D.human_commits(root, cfg, None))
+        self.assertNotIn("Add orders API", hc)
+        self.assertNotIn("Release: Add orders API", hc)
 
         # a human hotfix on main is synced into dev
         tmp = M.temp_worktree(root, "main")
@@ -357,7 +506,7 @@ class FlowTests(unittest.TestCase):
                 "git update-ref refs/heads/dev HEAD",
                 f"git branch -D {T.IDLE_RECORDS}",  # Architect's branch
             ]
-            for c in blocked:
+            for c in blocked + IDENTITY_OVERRIDES:
                 self.assertIsNotNone(guard_shell.check(w, cfg, c, str(be)), c)
             allowed = [
                 "git status",
@@ -409,19 +558,17 @@ class FlowTests(unittest.TestCase):
             self.assertIsNotNone(guard_shell.check(a, cfg, "git merge dev", str(tmpm)))
         finally:
             M.drop_worktree(root, tmpm)
-        # identity rewrite for commit-making commands
-        self.assertIn("GIT_AUTHOR_NAME=trio-architect", guard_shell.with_architect_identity("git commit -m x", "Bash"))
-        self.assertIn("$env:GIT_COMMITTER_NAME='trio-architect'",
-                      guard_shell.with_architect_identity("git merge dev", "PowerShell"))
-        self.assertIsNone(guard_shell.with_architect_identity("git status", "Bash"))
+        # identity: Architect's commands run unchanged, as the human; overrides and trailers are refused
         payload = json.dumps({"session_id": "abc123", "cwd": str(root), "tool_name": "Bash",
                               "permission_mode": "bypassPermissions", "tool_input": {"command": "git commit -m x"}})
         r = run([PY, str(SCRIPTS / "guard_shell.py")], root, inp=payload)
-        out = json.loads(r.stdout)["hookSpecificOutput"]
-        self.assertEqual(out["permissionDecision"], "allow")
-        self.assertTrue(out["updatedInput"]["command"].startswith("export GIT_AUTHOR_NAME=trio-architect"))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, ""))
+        for c in IDENTITY_OVERRIDES:
+            self.assertIsNotNone(guard_shell.check(a, cfg, c, str(root)), c)
+        for c in ("git log --author=Human", "git commit -S -m 'Add x'", "git commit -am 'Add the s flag'"):
+            self.assertIsNone(guard_shell.check(a, cfg, c, str(root)), c)
         # conflict resolution: Architect may edit an unmerged file it does not own, only during the merge
-        env = T.trio_identity("architect")
+        env = None
         tmp = M.temp_worktree(root, "dev")
         try:
             git(tmp, "switch", "-q", "-c", "conf-a")
@@ -468,9 +615,9 @@ class BranchNameTests(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         try:
             git(d, "init", "-q", "-b", "main")
-            git(d, "commit", "-q", "--allow-empty", "-m", "init",
-                env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-                     "GIT_COMMITTER_EMAIL": "t@t"})
+            git(d, "config", "user.name", "t")
+            git(d, "config", "user.email", "t@t")
+            git(d, "commit", "-q", "--allow-empty", "-m", "init")
             self.assertEqual(T.unique_branch(d, "feat/login"), "feat/login")
             for b in ("feat/login", "feat/login-2", "fix", "prompt/0003-old-name", "work/0003/backend/old-api",
                       "work/0000/architect/records"):

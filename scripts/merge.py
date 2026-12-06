@@ -4,7 +4,7 @@ Commands
   next-number                 print the next free prompt number (NNNN; used only inside .agents/)
   open-prompt NNNN TITLE      create the prompt branch from dev, named after the change: "Add login form" ->
                               feat/login-form (--branch NAME to choose it). TITLE becomes the merge commit subject.
-  commit-records -m MSG       commit Architect's records in its worktree as trio-architect
+  commit-records -m MSG       commit Architect's records in its worktree (as the human's own git identity)
   land                        land the current work branch of a role's worktree into the prompt branch
                               (runs from the worktree; role from TRIO_ROLE or --role)
   close-prompt                merge the finished prompt branch into dev with one --no-ff merge commit named
@@ -95,7 +95,7 @@ def drop_worktree(root, p: Path):
 def merge_into(root, cfg, target: str, source: str, message: str, role="architect", no_ff=True, body: str = ""):
     """Merge `source` into branch `target` without disturbing anybody's checkout.
     Returns the new tip of target."""
-    env = T.trio_identity(role)  # Trio settings are added automatically inside .agents/ checkouts only
+    env = None  # the human's own git identity; Trio settings are added automatically inside .agents/ checkouts
     msg_args = ["-m", message] + (["-m", body] if body else [])
     ff = ["--no-ff"] if no_ff else []
     loc = T.checked_out_at(root, target)
@@ -107,7 +107,10 @@ def merge_into(root, cfg, target: str, source: str, message: str, role="architec
         if r.returncode != 0:
             T.git(loc, "merge", "--abort", check=False)
             raise Refused(f"merging {source} into {target} conflicts:\n{r.stdout}{r.stderr}")
-        return T.rev(root, target)
+        new = T.rev(root, target)
+        if new != T.rev(root, source):  # a merge commit Trio made (a fast-forward makes none)
+            T.note_trio_commit(root, new)
+        return new
     old = T.rev(root, target)
     tmp = temp_worktree(root, target)
     try:
@@ -117,9 +120,15 @@ def merge_into(root, cfg, target: str, source: str, message: str, role="architec
             raise Refused(f"merging {source} into {target} conflicts:\n{r.stdout}{r.stderr}")
         new = T.git_out(tmp, "rev-parse", "HEAD")
         T.git(root, "update-ref", f"refs/heads/{target}", new, old)
+        if new != T.rev(root, source):  # a merge commit Trio made (a fast-forward makes none)
+            T.note_trio_commit(root, new)
         return new
     finally:
         drop_worktree(root, tmp)
+
+
+# subcommands that make commits or merges: they need the human's git identity (Trio never invents one)
+COMMITTING = {"open-prompt", "land", "commit-records", "close-prompt", "sync-main", "release", "revert-prompt"}
 
 
 def change_title(title: str) -> str:
@@ -175,7 +184,7 @@ def cmd_open_prompt(root, cfg, a):
     if not T.valid_branch_name(root, want):
         raise Refused(f"'{want}' is not a valid branch name")
     dev = cfg["git"]["dev_branch"]
-    env = {**T.trio_identity("architect"), **T.git_config_env(cfg)}
+    env = T.git_config_env(cfg)
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
         arch = ensure_role_worktree(root, cfg, "architect", dev)
         if not T.is_clean(arch):
@@ -253,7 +262,7 @@ def cmd_land(root, cfg, a):
     if not prompt:
         raise Refused("no prompt branch is open")
     num = T.prompt_number(root, prompt)
-    env = {**T.trio_identity(role), **T.git_config_env(cfg)}
+    env = T.git_config_env(cfg)
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
         branch = T.current_branch(wt)
         if not branch:
@@ -276,11 +285,21 @@ def cmd_land(root, cfg, a):
             print(f"[trio] {branch} has nothing new; nothing to land.")
             _retire_branch(root, cfg, wt, role, branch, prompt, num, env)
             return
-        # 1) ownership per commit
-        for line in T.git_out(wt, "log", "--format=%H%x09%an", f"{prompt}..HEAD").splitlines():
-            sha, author = line.split("\t", 1)
-            if author != f"trio-{role}":
-                raise Refused(f"commit {sha[:8]} is authored by '{author}', not trio-{role}")
+        # 1) identity and ownership per commit: every commit carries the human's own git identity, no trailers
+        name, mail = T.git_identity(root)
+        log = T.git_out(wt, "log", "-z", "--format=%H%x09%an%x09%ae%x09%cn%x09%ce%x09%B", f"{prompt}..HEAD")
+        for rec in [r for r in log.split("\0") if r.strip()]:
+            sha, an, ae, cn, ce, body = (rec.strip("\n").split("\t", 5) + [""] * 6)[:6]
+            for who, n, m in (("author", an, ae), ("committer", cn, ce)):
+                if (n, m) != (name, mail):
+                    raise Refused(f"commit {sha[:8]} has {who} '{n} <{m}>', not your git identity '{name} <{mail}>'. "
+                                  "Commit without author overrides (no --author, no GIT_AUTHOR_*/GIT_COMMITTER_*), "
+                                  "then rewrite the branch: git rebase --exec \"git commit --amend --no-edit --reset-author\" "
+                                  f"{prompt}")
+            bad = T.message_problem(root, body)
+            if bad:
+                raise Refused(f"commit {sha[:8]}'s message is refused: {bad}. Reword it without trailers "
+                              "(git commit --amend, or git rebase -i on your own branch).")
             files = T.git_out(wt, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha).splitlines()
             for f in files:
                 o = T.owner_of(cfg, f)
@@ -354,12 +373,15 @@ def _remote_has(root, cfg, branch) -> bool:
 
 
 def cmd_commit_records(root, cfg, a):
-    """Commit everything in the Architect worktree as trio-architect (records only)."""
+    """Commit everything in the Architect worktree (records only), as the human's own git identity."""
     arch = T.worktree_path(root, cfg, "architect")
     br = T.current_branch(arch)
     if not br or T.branch_role(root, br) != "architect":
         raise Refused(f"the Architect worktree is on '{br}', not an Architect records branch; run /trio:start to repair")
-    env = {**T.trio_identity("architect"), **T.git_config_env(cfg)}
+    bad = T.message_problem(root, a.message)
+    if bad:
+        raise Refused(f"the commit message is refused: {bad}. Commits carry no trailers or attribution lines.")
+    env = T.git_config_env(cfg)
     T.git(arch, "add", "-A", "--", ".agents/architect")
     other = T.git_out(arch, "status", "--porcelain")
     stray = [l for l in other.splitlines() if not l[3:].startswith(".agents/architect/")]
@@ -426,7 +448,7 @@ def cmd_close_prompt(root, cfg, a):
             if T.remote_of(cfg) and _remote_has(root, cfg, b):
                 push(root, cfg, b, delete=True)
         if (arch / ".git").exists():
-            T.switch_idle_records(arch, root, dev, env={**T.trio_identity("architect"), **T.git_config_env(cfg)})
+            T.switch_idle_records(arch, root, dev, env=T.git_config_env(cfg))
     print(f"[trio] merged {prompt} into {dev} as {new[:8]} ('{title}')")
     cmd_release_info(root, cfg, a)
 
@@ -649,21 +671,21 @@ def cmd_abandon_prompt(root, cfg, a):
 
 def cmd_revert_prompt(root, cfg, a):
     dev = cfg["git"]["dev_branch"]
-    env = T.trio_identity("architect")
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
         loc = T.checked_out_at(root, dev)
         if loc:
             if not T.is_clean(loc):
                 raise Refused(f"{dev} is checked out at {loc} with uncommitted changes")
-            T.git(loc, "revert", "-m", "1", "--no-edit", a.sha, env=env)
+            T.git(loc, "revert", "-m", "1", "--no-edit", a.sha)
         else:
             old = T.rev(root, dev)
             tmp = temp_worktree(root, dev)
             try:
-                T.git(tmp, "revert", "-m", "1", "--no-edit", a.sha, env=env)
+                T.git(tmp, "revert", "-m", "1", "--no-edit", a.sha)
                 T.git(root, "update-ref", f"refs/heads/{dev}", T.git_out(tmp, "rev-parse", "HEAD"), old)
             finally:
                 drop_worktree(root, tmp)
+        T.note_trio_commit(root, T.rev(root, dev))
         push(root, cfg, dev)
     print(f"[trio] reverted {a.sha[:8]} on {dev}")
 
@@ -699,6 +721,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         root, cfg = ctx()
+        if a.cmd in COMMITTING:
+            T.require_identity(root)
         fn = globals()["cmd_" + a.cmd.replace("-", "_")]
         fn(root, cfg, a)
         return 0

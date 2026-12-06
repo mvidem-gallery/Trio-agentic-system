@@ -38,6 +38,7 @@ Commands below use `python`. If `python` is not found or is Python 2, run the sa
    | `NOT_A_TRIO_PROJECT` | 1 | Tell the human to run `/trio:init`, then stop. |
    | `MIGRATION_NEEDED` | 3 | Show the listed changes. On the human's yes, rerun with `--apply-migration`. |
    | `STOP: ...` (plugin older than the project) | 4 | Show the reason, then stop. |
+   | `STOP: Trio commits with your own git identity ...` | 5 | Show the two `git config --global` commands it prints and stop. Never set `user.name` / `user.email` yourself: the human runs them, then `/trio:start` again. |
    | `PERMISSION MODE is '...'` | 0 | Give the human the restart command it prints, and explain that worker runs and merges would otherwise stop for approval. Continue only if they want to. |
    | `STOP: syncing main into dev failed` | 0 | A `main` → `dev` merge conflict is a human question. Present it and wait. |
 

@@ -6,7 +6,6 @@ wrapped in `powershell -Command`, `pwsh -c` and `cmd /c`, and Windows paths.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -126,6 +125,11 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
         return "write calls to the GitHub API are not allowed."
     if "api.github.com" in flat and re.search(r"-x\s*(post|put|patch|delete)|--request\s+(post|put|patch|delete)|-method\s+(post|put|patch|delete)|\s-d\s|--data", flat):
         return "write calls to the GitHub API are not allowed."
+
+    # ------------------------------------------------------------- identity
+    reason = identity_override(command)
+    if reason:
+        return reason
 
     # ------------------------------------------------------------------ git
     segments = [s.strip() for s in SEG_SPLIT.split(command) if s.strip()]
@@ -336,22 +340,49 @@ def _architect_git(cfg, root, gcwd, sub, rest) -> str | None:
     return None
 
 
-ARCH_ID = {"GIT_AUTHOR_NAME": "trio-architect", "GIT_AUTHOR_EMAIL": "trio-architect@trio.local",
-           "GIT_COMMITTER_NAME": "trio-architect", "GIT_COMMITTER_EMAIL": "trio-architect@trio.local"}
-COMMIT_MAKING = re.compile(r"\bgit(\.exe)?\b(\s+-[cC]\s+\S+)*\s+(commit|merge|rebase|cherry-pick|revert|am|pull|stash|tag)\b",
-                           re.I)
+IDENTITY_OVERRIDE = re.compile(  # identity-guard
+    r"\bgit_(author|committer)_(name|email)\b|\$env:email\b"  # identity-guard
+    r"|(?<![\w-])-c\s*[\"']?(user|author|committer)\.|--trailer\b|--signoff\b")  # identity-guard
+GIT_READS = {"log", "shortlog", "rev-list", "blame", "show", "whatchanged"}  # read commands: an author filter there sets nothing
+COMMAND_TRAILERS = re.compile(r"(?i)(co-authored-by|signed-off-by|claude-session|generated-by)\s*:"  # identity-guard
+                              r"|generated with \[?claude|noreply@anthropic\.com")  # identity-guard
+COMMIT_WORDS = re.compile(r"\bgit(\.exe)?\b.*\b(commit|merge|tag|notes|revert|cherry-pick|am|rebase)\b", re.S)
 
 
-def with_architect_identity(command: str, tool_name: str) -> str | None:
-    """Prefix commit-making git commands so Architect's commits carry the trio-architect identity.
-    Returns the new command, or None if nothing needs to change."""
-    if not COMMIT_MAKING.search(command) or "trio-architect" in command:
-        return None
-    if tool_name == "PowerShell":
-        pre = "; ".join(f"$env:{k}='{v}'" for k, v in ARCH_ID.items())
-        return f"{pre}; {command}"
-    pre = "export " + " ".join(f"{k}={v}" for k, v in ARCH_ID.items())
-    return f"{pre}; {command}"
+def _signs_off(args: list[str]) -> bool:
+    """`git commit -s` (alone or in a short-flag cluster such as -as, before any -m value). Case matters: -S signs."""
+    for a in args:
+        if a.startswith("--") or not a.startswith("-"):
+            continue
+        if "s" in a[1:].split("m", 1)[0]:
+            return True
+    return False
+
+
+def identity_override(command: str) -> str | None:
+    """Trio commits only as the human's own git identity (user.name / user.email from git config), and commit
+    messages carry no trailers. Any role, Architect included."""
+    refusal = ("commits use the human's own git identity exactly as git config has it: no author or committer "
+               "overrides, no -c user.*, no trailers or sign-offs. Run the command without them.")
+    if IDENTITY_OVERRIDE.search(command.lower()):
+        return refusal
+    for seg in SEG_SPLIT.split(command):
+        toks = _tokens(seg.strip())
+        for i, t in enumerate(toks):
+            if t.replace("\\", "/").rsplit("/", 1)[-1].lower() in ("git", "git.exe"):
+                rest = toks[i + 1:]
+                while rest[:1] in (["-C"], ["-c"]) and len(rest) > 1:
+                    rest = rest[2:]
+                sub = rest[0].lower() if rest else ""
+                if sub not in GIT_READS and any(a.lower().startswith("--author") for a in rest[1:]):
+                    return refusal
+                if sub == "commit" and _signs_off(rest[1:]):
+                    return "commits carry no sign-off line. Run git commit without -s."
+                break
+    if COMMIT_WORDS.search(command.lower()) and COMMAND_TRAILERS.search(command):
+        return ("commit messages carry no attribution lines (co-author, sign-off, 'generated with'). "
+                "Write the message without them.")
+    return None
 
 
 def _write_targets(command: str) -> list[str]:
@@ -398,19 +429,6 @@ def main():
     reason = check(who, cfg, command, data.get("cwd"))
     if reason:
         T.block(reason)
-    if who.role == "architect":
-        new = with_architect_identity(command, data.get("tool_name") or "Bash")
-        if new:
-            tool_input = dict(data.get("tool_input") or {})
-            tool_input["command"] = new
-            # A decision is needed to pass updatedInput. "allow" only in bypassPermissions, where nothing
-            # prompts anyway; in every other mode (auto included) the human sees and approves the rewrite.
-            automatic = data.get("permission_mode") == "bypassPermissions"
-            sys.stdout.write(json.dumps({"hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "allow" if automatic else "ask",
-                "permissionDecisionReason": "Trio: Architect's commits use the trio-architect identity",
-                "updatedInput": tool_input}}))
     return 0
 
 
