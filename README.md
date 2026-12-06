@@ -71,6 +71,7 @@ For development, load it straight from a checkout: `claude --plugin-dir C:\path\
 | `/trio:init` | Creates `.agents/` (config, role folders, nested `.gitignore`), the `dev` branch and one worktree per role. Checks prerequisites, scans build tools that could look inside `.agents/`. Touches nothing outside `.agents/`. |
 | `/trio:start` | Makes the current session Architect: preflight, migrations, crash recovery, `main` → `dev` sync, digests, human-edit reconciliation, then the Architect routine. |
 | `/trio:status` | Read-only overview: versions, open prompt, queue, `dev` vs `main`, worker runs, review backlog, disputes, questions. |
+| `/trio:version` | Read-only: installed plugin version, the project's `.agents/` schema and minimum plugin version, whether a migration is due or the plugin is too old, and this release's changelog. |
 | `/trio:delete` | Removes Trio from the project (optionally moving the API contract to a product path first). Never touches `main`. |
 
 ## Layout
@@ -78,7 +79,7 @@ For development, load it straight from a checkout: `claude --plugin-dir C:\path\
 ```
 .claude-plugin/plugin.json      manifest (+ marketplace.json for installing from this repo)
 agents/                         architect, backend, frontend, architect-ops role prompts
-skills/                         init, start, status, delete, protocol (shared rules), messages (reply format); the last two are not commands
+skills/                         init, start, status, version, delete, protocol (shared rules), messages (reply format); the last two are not commands
 skills/protocol/references/     records.md: changes.yaml, exit.json and corrections templates
 hooks/hooks.json                SessionStart, PreToolUse (ownership, shell, tools), Stop (exit check)
 scripts/                        all logic, Python standard library only
@@ -88,7 +89,7 @@ scripts/                        all logic, Python standard library only
   dispatch.py                   starts a worker as its own headless claude process
   merge.py                      open-prompt, land, close-prompt, sync-main, release, open-pr, ...
   build_digests.py  patch_id.py  migrate.py  scan_tools.py  config.py  queue_cmd.py
-  init_project.py  start.py  status.py  delete_project.py
+  init_project.py  start.py  status.py  version.py  delete_project.py
 schemas/                        trio.yaml, exit.json, changes.yaml, reviews.yaml
 templates/agents/               the .agents/ skeleton /trio:init copies
 templates/ci/trio.yml           phase-2 CI stub (not used in v1)

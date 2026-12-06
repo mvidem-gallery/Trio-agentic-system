@@ -61,3 +61,4 @@ Show unreviewed changes as 🟡 only when a role is at or over its cap; otherwis
 
 - [/trio:start](../start/SKILL.md) (skills/start) acts on what status shows: resumes prompts and makes releases.
 - [/trio:init](../init/SKILL.md) (skills/init) sets up a folder that is not a Trio project yet.
+- [/trio:version](../version/SKILL.md) (skills/version) checks the plugin against the project and shows what's new.

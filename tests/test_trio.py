@@ -529,6 +529,44 @@ class HookProcessTests(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class VersionTests(unittest.TestCase):
+    """scripts/version.py reports one Compatibility token per state and always exits 0."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.env = {"TRIO_PROJECT_ROOT": ""}
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def version(self, trio_yaml=None):
+        if trio_yaml is not None:
+            run(["git", "init", "-q", "-b", "main"], self.d)
+            (self.d / ".agents").mkdir()
+            (self.d / ".agents" / "trio.yaml").write_text(trio_yaml, "utf-8")
+        r = run([PY, str(SCRIPTS / "version.py")], self.d, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"Plugin: {T.plugin_version()}", r.stdout)
+        self.assertIn(f"Changelog {T.plugin_version()}", r.stdout)
+        return r.stdout
+
+    def test_not_a_project(self):
+        self.assertIn("Compatibility: NOT_A_PROJECT", self.version())
+
+    def test_ok(self):
+        out = self.version(f"schema_version: {T.SCHEMA_VERSION}\nplugin_min_version: 0.1.0\n")
+        self.assertIn("Compatibility: OK", out)
+        self.assertIn("Project needs plugin >= 0.1.0", out)
+
+    def test_plugin_too_old(self):
+        out = self.version(f"schema_version: {T.SCHEMA_VERSION}\nplugin_min_version: 999.0.0\n")
+        self.assertIn("Compatibility: PLUGIN_TOO_OLD", out)
+
+    def test_schema_newer_than_plugin(self):
+        out = self.version(f"schema_version: {T.SCHEMA_VERSION + 1}\n")
+        self.assertIn("Compatibility: PLUGIN_TOO_OLD", out)
+
+
 class SkillTextTests(unittest.TestCase):
     def test_worker_protocol_includes_record_formats(self):
         import session_context

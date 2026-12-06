@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: fits-current-project
+expected_outcome: |
+  Reports Trio 4.5.0 as installed and says it fits this project (schema 1, needs plugin >= 4.0.0), with nothing to do; summarises what is new in 4.5.0.
+context:
+  scaffold_script: place-files.sh

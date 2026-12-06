@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.5.0 (2026-12-06): /trio:version
+
+- New `/trio:version` command (read-only): the installed plugin version, the `.agents/` schema it supports, the
+  project's schema and `plugin_min_version`, a verdict (`OK`, `MIGRATION_NEEDED`, `PLUGIN_TOO_OLD`, `NOT_A_PROJECT`,
+  `CONFIG_ERROR`) and a summary of this release's changelog entry. It reports only: migrations still go through
+  `/trio:start`, plugin updates through `/plugin`.
+- `scripts/version.py` does the work, standard library only, and prints UTF-8 so a Windows console can show the changelog.
+- `skills/version/evals/` holds three test cases (project fits, plugin older than the project, folder not a Trio
+  project). With the skill, runs passed 14 of 14 checks; without it, about 72% (version facts right, Trio message
+  format and changelog coverage missing).
+- README, `/trio:status` and the messages skill link to the new command.
+
 ## 4.4.0 (2026-12-05): branches and commits named after the change
 
 - Branches describe the change, like a developer's: the prompt branch is `<type>/<what-changes>` (`feat/login-form`,
