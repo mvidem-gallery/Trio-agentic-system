@@ -39,6 +39,23 @@ def protocol_text() -> str:
     return txt.strip()
 
 
+def visibility_line(root) -> str:
+    try:
+        import security as S
+        vis = S.visibility(T.load_config(root))
+    except Exception:
+        vis = None
+    if vis == "public":
+        return ("Project visibility: PUBLIC. This repository is published on public GitHub. Never commit secrets or "
+                "personal data: no private keys, tokens, passwords, .env files, credential files, personal email "
+                "addresses or home-folder paths. Real values go in ignored files; commit placeholders "
+                "(.env.example). Trio scans every commit and merge and refuses findings; see the protocol's "
+                "'Public projects' section.")
+    if vis == "private":
+        return "Project visibility: private (personal use, no extra rules)."
+    return "Project visibility: not set yet (/trio:start asks the human)."
+
+
 def build(who, source: str) -> str | None:
     if who.role == "outside":
         return None
@@ -51,6 +68,7 @@ def build(who, source: str) -> str | None:
     if who.worktree:
         parts.append(f"Your worktree (work only here): {who.worktree}")
     parts.append(f"Trio plugin scripts: {T.PLUGIN_ROOT / 'scripts'}")
+    parts.append(visibility_line(root))
     if who.is_worker:
         parts.append(f"Run id: {os.environ.get('TRIO_RUN_ID', '?')}  Prompt: {os.environ.get('TRIO_PROMPT_ID', '?')}  "
                      f"Branch: {os.environ.get('TRIO_BRANCH', '?')}")

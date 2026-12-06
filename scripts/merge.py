@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trio_lib as T  # noqa: E402
 import records as R  # noqa: E402
 import patch_id as P  # noqa: E402
+import security as S  # noqa: E402
 
 IDLE_RECORDS = T.IDLE_RECORDS
 DEP_MANIFESTS = re.compile(r"(^|/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|"
@@ -78,7 +79,12 @@ def run_tests(cwd, command: str, label: str):
 def temp_worktree(root, ref) -> Path:
     p = T.runtime_dir(root) / "tmp" / f"wt-{uuid.uuid4().hex[:8]}"
     p.parent.mkdir(parents=True, exist_ok=True)
-    T.git(root, "worktree", "add", "--detach", str(p), ref)
+    # check the files out with Trio's settings (core.autocrlf=false), the same ones every later git call
+    # inside the worktree uses: under the human's autocrlf=true they would look modified there
+    env = {"GIT_CONFIG_COUNT": str(len(T.BASE_GIT_CONFIG))}
+    for i, (k, v) in enumerate(T.BASE_GIT_CONFIG.items()):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
+    T.git(root, "worktree", "add", "--detach", str(p), ref, env=env)
     return p
 
 
@@ -125,6 +131,14 @@ def merge_into(root, cfg, target: str, source: str, message: str, role="architec
         return new
     finally:
         drop_worktree(root, tmp)
+
+
+def secret_gate(root, cfg, cwd, base, head, step):
+    """Public projects: refuse when any commit in base..head adds secrets or personal data."""
+    try:
+        S.gate_range(root, cfg, cwd, base, head, step)
+    except ValueError as e:
+        raise Refused(str(e))
 
 
 # subcommands that make commits or merges: they need the human's git identity (Trio never invents one)
@@ -305,6 +319,7 @@ def cmd_land(root, cfg, a):
                 o = T.owner_of(cfg, f)
                 if o != role:
                     raise Refused(f"commit {sha[:8]} changes '{f}', owned by {o or 'no role'}, not {role}")
+        secret_gate(root, cfg, wt, prompt, "HEAD", f"landing {branch}")
         files = _changed_files(wt, prompt)
         if role != "architect":
             # 2) tests
@@ -390,6 +405,10 @@ def cmd_commit_records(root, cfg, a):
     if not T.git_out(arch, "diff", "--cached", "--name-only"):
         print("[trio] nothing to commit")
         return
+    if S.is_public(cfg):
+        found = S.scan_staged(arch, S.load_allow(root, cfg))
+        if found:
+            raise Refused(S.refusal(found, "committing Architect's records"))
     T.git(arch, "commit", "-m", a.message, env=env)
     print(f"[trio] committed Architect records on {br}: {T.git_out(arch, 'rev-parse', '--short', 'HEAD')}")
 
@@ -426,6 +445,7 @@ def cmd_close_prompt(root, cfg, a):
         if T.git(root, "merge-base", "--is-ancestor", dev, prompt, check=False).returncode != 0:
             print(f"[trio] {dev} moved since {prompt} was opened; merging {dev} into the prompt branch first")
             merge_into(root, cfg, prompt, dev, f"Merge {dev} into {prompt}", no_ff=False)
+        secret_gate(root, cfg, root, dev, prompt, f"merging {prompt} into {dev}")
         if not a.skip_tests:
             tmp = temp_worktree(root, prompt)
             try:
@@ -557,6 +577,7 @@ def cmd_release(root, cfg, a):
     loc = T.checked_out_at(root, main_b)
     if loc and not T.is_clean(loc):
         raise Refused(f"{main_b} is checked out at {loc} with uncommitted changes. Please commit or stash them first.")
+    secret_gate(root, cfg, root, main_b, dev, f"releasing {dev} into {main_b}")
     if not a.skip_tests:
         tmp = temp_worktree(root, dev)
         try:
@@ -600,6 +621,7 @@ def cmd_open_pr(root, cfg, a):
     if not remote:
         raise Refused("no remote configured (git.remote: none). Local-only projects use: merge.py release --yes")
     main_b, dev = cfg["git"]["main_branch"], cfg["git"]["dev_branch"]
+    secret_gate(root, cfg, root, main_b, dev, f"pushing {dev} and opening the {dev} -> {main_b} pull request")
     push(root, cfg, dev)
     prompts = released_prompts(root, cfg)
     title = release_title(prompts)

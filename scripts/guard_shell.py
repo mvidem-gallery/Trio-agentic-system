@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trio_lib as T  # noqa: E402
 import trio_role  # noqa: E402
 import enforce_ownership  # noqa: E402
+import security  # noqa: E402
 
 SEG_SPLIT = re.compile(r"\|\||&&|;|\||\n|`n")
 WRITE_MARKERS = re.compile(
@@ -111,6 +112,10 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
 
     if re.search(r"config\.py[\"']?\s+apply\b", flat):
         return "only the human applies trio.yaml changes (they run it themselves with a leading !)."
+    if re.search(r"config\.py[\"']?\s+visibility\b", flat):
+        return "only the human changes the project's visibility (they run it themselves with a leading !)."
+    if re.search(r"security\.py[\"']?\s+gitignore\s+--write\b", flat) and who.is_worker:
+        return "only Architect adds the .gitignore lines, after the human said yes."
 
     # ----------------------------------------------------- spawning / tools
     if who.is_worker and re.search(r"dispatch\.py|(?<![\w-])claude(\.exe)?\s+(-p|--print)\b", flat):
@@ -149,6 +154,11 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
         if not args:
             continue
         sub, rest = args[0], args[1:]
+        if sub == "commit" and security.is_public(cfg):
+            found = security.scan_worktree(gcwd, security.load_allow(root, cfg))
+            if found:
+                return security.refusal(found, "this commit") + (
+                    "\nUntracked files count too: delete them, or ask the human to ignore them.")
         if role == "architect":
             reason = _architect_git(cfg, root, gcwd, sub, rest)
             if reason:

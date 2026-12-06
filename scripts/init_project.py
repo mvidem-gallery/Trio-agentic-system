@@ -1,9 +1,11 @@
 """/trio:init: set up a project for Trio. Touches nothing outside .agents/.
 
     python init_project.py --check                 # prerequisites only
-    python init_project.py [--config-json FILE] [--remote origin] [--main main] [--dev dev]
+    python init_project.py --visibility private|public [--config-json FILE] [--remote origin] [--main main] [--dev dev]
                            [--git-init] [--initial-commit] [--switch-root] [--repair]
 
+* --visibility: private (personal use, no extra rules) or public (published on public GitHub: Trio refuses
+  commits and merges that add secrets or personal data). Required for a new setup; ask the human.
 * --config-json: product paths, ownership globs and test commands (merged into trio.yaml).
 * --git-init / --initial-commit: allowed only after the human agreed (new repo / empty repo).
 * --switch-root: switch the project root checkout from main to dev (recommended: Trio
@@ -25,6 +27,7 @@ import trio_lib as T  # noqa: E402
 import config as C  # noqa: E402
 import scan_tools  # noqa: E402
 import dispatch  # noqa: E402
+import security as S  # noqa: E402
 
 def prerequisites() -> tuple[list[str], list[str]]:
     ok, bad = [], []
@@ -90,6 +93,7 @@ def main():
     ap.add_argument("--switch-root", action="store_true")
     ap.add_argument("--repair", action="store_true", help="only recreate missing worktrees")
     ap.add_argument("--ci", action="store_true")
+    ap.add_argument("--visibility", choices=S.VISIBILITIES)
     a = ap.parse_args()
 
     ok, bad = prerequisites()
@@ -132,8 +136,14 @@ def main():
         print(f"Trio is already initialized on {a.dev}. Use --repair to recreate missing worktrees.")
         return 0
 
+    if not already and not a.visibility:
+        print("NEEDS_CONFIRMATION visibility: is this project private (personal use, no extra rules) or public "
+              "(published on public GitHub: no secrets or personal data may be committed)? Ask the human, then rerun "
+              "with --visibility private or --visibility public.")
+        return 4
+
     if not already:
-        cfg = C.default_config(a.main, a.dev, a.remote)
+        cfg = C.default_config(a.main, a.dev, a.remote, a.visibility)
         if a.config_json:
             cfg = C.deep_merge(cfg, json.loads(Path(a.config_json).read_text("utf-8")))
         errs = C.check(T.with_defaults(json.loads(json.dumps(cfg))))
@@ -192,6 +202,21 @@ def main():
     if remote:
         T.retry(lambda: T.git(root, "push", "-u", remote, a.dev), attempts=4, delay=2)
         print(f"pushed {a.dev} to {remote}")
+
+    vis = S.visibility(cfg)
+    print(f"\nProject visibility: {S.DESCRIBE.get(vis, 'not set')}")
+    if vis == "public":
+        miss = S.missing_gitignore(root)
+        if miss:
+            print("GITIGNORE_PROPOSAL: the root .gitignore does not ignore these secret files yet: " + ", ".join(miss))
+            print(f'  After the human says yes:  python "{Path(__file__).resolve().parent / "security.py"}" gitignore --write')
+        found = S.scan_tree(root, S.load_allow(root, cfg))
+        if found:
+            print(f"SECRETS_FOUND: {len(found)} finding(s) in files already committed. Removing them does not remove "
+                  "them from git history; real secrets must be rotated before the repository is published.\n"
+                  + S.report(found))
+        else:
+            print("Secret scan of the committed files: nothing found.")
 
     print()
     print(scan_tools.report(scan_tools.scan(root)))

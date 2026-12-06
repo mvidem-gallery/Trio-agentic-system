@@ -28,7 +28,7 @@ writes to paths you do not own, writes outside your worktree, and human-owned pa
 
 - Never edit another role's file. Log a **correction request** in your own `corrections.md` instead (§8).
 - Ambiguous ownership: the role whose code would change more asks Architect for a ruling (question draft).
-- Secrets are never committed. `.env.example` holds names only.
+- Secrets are never committed. `.env.example` holds names only. In a public project the rules in §11 apply.
 - Hooks are an early warning, not a wall. Do not try to get around them through the shell: that is a protocol violation
   even when it works.
 
@@ -150,6 +150,27 @@ Code and passing tests beat notes. If a test encodes the same wrong assumption, 
 - On a new dispatch, check `notes/` and `changes.yaml` for unfinished entries: finish them or mark them `abandoned`
   with a one-line reason.
 - Workers never spawn subagents and never message other sessions. All coordination goes through tracked records.
+
+## 11. Public projects
+
+Your session context says `Project visibility: PUBLIC` or `private`. Private projects have no extra rules.
+
+A public project is published on public GitHub, so every commit is public forever. In a public project:
+
+- Never commit private keys (`id_rsa`, `*.pem`, `*.key`), tokens or API keys, passwords, connection strings with a
+  password, `.env` files, credential files (`credentials.json`, `.npmrc` with a token, `.netrc`, `*.tfstate`), or
+  personal data: real email addresses, phone numbers, home-folder paths (`C:\Users\<name>\...`), names of real
+  people in fixtures.
+- Read real values from the environment or an ignored file. Commit `.env.example` with names and placeholders only.
+  Test data uses `example.com` addresses and obviously fake values.
+- Never print a secret in a record, a question, an exit summary or a message to the human. Refer to it by name.
+- Trio scans before every `git commit` (the shell guard) and on `merge.py land`, `commit-records`, `close-prompt`,
+  `release` and `open-pr`. A finding is a refusal, not a warning. Remove the value, then rewrite **your own** branch
+  so that no commit keeps it (a secret added and removed later is still in the history): for example
+  `git reset --soft <prompt branch>` and commit again.
+- False positive: do not reword code to dodge the scanner. Record a human question naming the file, line and rule.
+  Only the human can allow it, in `.agents/security/allowlist.txt` on `dev`.
+- A real secret that reached a pushed branch is a 🔴 human question: it must be rotated, not just deleted.
 
 ## Related
 

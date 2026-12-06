@@ -1,5 +1,33 @@
 # Changelog
 
+## 4.8.0 (2026-12-06): private and public projects
+
+- `/trio:init` asks every time whether the project is **private** (personal use, no extra rules) or **public**
+  (published on public GitHub). The answer is `security.visibility` in `.agents/trio.yaml`, which only the human
+  changes: `python <plugin>/scripts/config.py visibility <private|public>`. `init_project.py` stops with
+  `NEEDS_CONFIRMATION visibility` (exit 4) until `--visibility` is given. Projects set up before 4.8.0 are asked once
+  at `/trio:start` (`VISIBILITY_NOT_SET`, exit 6; rerun with `--set-visibility`).
+- Public projects keep secrets and personal data out of every commit. New `scripts/security.py` finds private keys,
+  AWS, GitHub, GitLab, Slack, Stripe, Google, npm and AI provider keys, JWTs, passwords in URLs, hard-coded
+  passwords and tokens, personal email addresses and home-folder paths, plus files that must not be committed
+  (`.env`, `id_rsa`, `*.pem`, `*.p12`, `credentials.json`, `.npmrc`, `*.tfstate`, ...). Placeholders, environment
+  lookups, `example.com` addresses and `.env.example` pass. Findings are shown redacted.
+- The scan blocks: the shell guard on every role's `git commit` (staged, unstaged and untracked files), and
+  `merge.py land`, `commit-records`, `close-prompt`, `release` and `open-pr`. Ranges are scanned commit by commit,
+  so a secret added and removed again is still caught. Private projects are not scanned.
+- False positives are allowed only by the human, in `.agents/security/allowlist.txt` on `dev`
+  (`<path glob> [<rule id>]` or `match: <exact value>`).
+- For public projects `/trio:init` and `/trio:start` propose the missing `.gitignore` lines (`.env`, `.env.*`,
+  `!.env.example`, key files, `credentials.json`, `*.tfstate`, `.netrc`); on the human's yes
+  `security.py gitignore --write` commits them on `dev` as the human. `/trio:init` also scans the files already
+  committed and warns that removing a secret does not remove it from history.
+- Every role's session context states the visibility; the protocol has a new §11 "Public projects", and the
+  Architect review checks for secrets. `/trio:status` shows the visibility.
+- Tests: scanner rules, placeholders and allowlist; init asking and storing the choice; the shell guard refusing a
+  commit; a secret in a branch's history blocking the merge; release blocked until the human allows a false
+  positive; private projects unscanned; `/trio:start` asking in older projects and refusing to change an existing
+  choice.
+
 ## 4.7.0 (2026-12-06): professional message style
 
 - The `messages` skill is now a style guide, not a block format: messages open with the outcome in one sentence, use

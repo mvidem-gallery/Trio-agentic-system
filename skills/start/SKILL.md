@@ -36,11 +36,14 @@ Commands below use `python`. If `python` is not found or is Python 2, run the sa
    | Preflight prints | Exit code | What to do |
    | :-- | :-- | :-- |
    | `NOT_A_TRIO_PROJECT` | 1 | Tell the human to run `/trio:init`, then stop. |
+   | `VISIBILITY_NOT_SET` | 6 | The project was set up before Trio 4.8.0. Ask the human: is it **private** (only for them, no extra rules) or **public** (published on public GitHub: no secrets or personal data in commits)? Rerun with `--set-visibility <answer>`. Never choose it yourself. |
    | `MIGRATION_NEEDED` | 3 | Show the listed changes. On the human's yes, rerun with `--apply-migration`. |
    | `STOP: ...` (plugin older than the project) | 4 | Show the reason, then stop. |
    | `STOP: Trio commits with your own git identity ...` | 5 | Show the two `git config --global` commands it prints and stop. Never set `user.name` / `user.email` yourself: the human runs them, then `/trio:start` again. |
    | `PERMISSION MODE is '...'` | 0 | Give the human the restart command it prints, and explain that worker runs and merges would otherwise stop for approval. Continue only if they want to. |
    | `STOP: syncing main into dev failed` | 0 | A `main` → `dev` merge conflict is a human question. Present it and wait. |
+   | `GITIGNORE_PROPOSAL: ...` | 0 | Public project whose `.gitignore` misses secret-file lines. Offer to add them; on the human's yes run the command it prints. |
+   | `STOP: this project is already <x>` | 4 | Only the human changes the visibility, in their own shell, with the command it prints. |
 
    Any other non-zero exit code: show the output exactly as printed and stop.
 
@@ -71,7 +74,11 @@ The startup message uses the Trio message style. Leave out any part with nothing
 question its own 🔴 item:
 
 ```text
-Trio session started. Preflight is clean, `dev` is synced with `main` and the digests are rebuilt.
+Trio session started (<private|public> project). Preflight is clean, `dev` is synced with `main` and the
+digests are rebuilt.
+
+🔴 **Action needed**: Add secret-file lines to `.gitignore`?   (public only, when GITIGNORE_PROPOSAL)
+<the lines>. Reply **yes** to commit them on `dev`.
 
 🔴 **Action needed**: <open human question, ending with ?>
 <what to reply, and what Trio does under each answer>

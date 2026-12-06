@@ -43,6 +43,7 @@ Leave out any line with nothing in it.
 🟡 **Important**: <role> has <n> unreviewed changes (cap <cap>)
 
 **State**
+- Visibility: <private | public | not set>
 - Open prompt: <prompt branch> (<work branch>: <n> commit(s) not landed), or none
 - Queue (<n>): <first entries, shortened>
 - `dev` is <n> commit(s) ahead of `main` (<prompts it holds>)

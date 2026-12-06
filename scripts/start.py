@@ -1,6 +1,9 @@
 """/trio:start preflight (spec §5.1). Prints a report for the Architect session.
 
-    python start.py --session-id <id> [--apply-migration]
+    python start.py --session-id <id> [--apply-migration] [--set-visibility private|public]
+
+--set-visibility records the human's answer to VISIBILITY_NOT_SET (projects set up before Trio 4.8.0).
+It only fills in a missing choice; changing it later is the human's own command (config.py visibility).
 """
 from __future__ import annotations
 
@@ -15,6 +18,8 @@ import build_digests as D  # noqa: E402
 import migrate  # noqa: E402
 import scan_tools  # noqa: E402
 import merge as M  # noqa: E402
+import security as S  # noqa: E402
+import config as C  # noqa: E402
 
 AUTOMATIC_MODES = {"bypassPermissions", "auto", "dontAsk"}
 
@@ -100,6 +105,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--session-id", required=True)
     ap.add_argument("--apply-migration", action="store_true")
+    ap.add_argument("--set-visibility", choices=S.VISIBILITIES)
     a = ap.parse_args()
     root = T.find_project_root()
     if not root:
@@ -110,8 +116,26 @@ def main():
     if problem:
         print(problem)
         return 5
+    vis = S.visibility(cfg)
+    if not vis and a.set_visibility:
+        dev = cfg["git"]["dev_branch"]
+        text = T.show_file(root, dev, ".agents/trio.yaml")
+        C.commit_config_on_dev(root, S.set_visibility_text(text, a.set_visibility),
+                               f"Mark the project as {a.set_visibility} in Trio settings")
+        cfg = T.load_config(root)
+        vis = S.visibility(cfg)
+    elif vis and a.set_visibility and a.set_visibility != vis:
+        print(f"STOP: this project is already {vis}. Only the human changes it, in their own shell:\n"
+              f'  ! python "{Path(__file__).resolve().parent / "config.py"}" visibility {a.set_visibility}')
+        return 4
+    if not vis:
+        print("VISIBILITY_NOT_SET: is this project private (personal use, no extra rules) or public (published on "
+              "public GitHub: Trio refuses commits and merges that add secrets or personal data)? Ask the human, "
+              "then rerun with --set-visibility private or --set-visibility public.")
+        return 6
     rep = [f"# Trio preflight ({T.now_iso()})", f"Project: {root}", f"Plugin: {T.plugin_version()}  "
-           f"schema: {cfg.get('schema_version')}  remote: {T.remote_of(cfg) or 'none (local-only)'}", ""]
+           f"schema: {cfg.get('schema_version')}  remote: {T.remote_of(cfg) or 'none (local-only)'}",
+           f"Visibility: {S.DESCRIBE[vis]}", ""]
 
     # 1. version / migration
     code, msgs = migrate.status(root)
@@ -158,6 +182,15 @@ def main():
     except M.Refused as e:
         rep.append(f"- STOP: syncing {cfg['git']['main_branch']} into {cfg['git']['dev_branch']} failed. "
                    f"This is a human question:\n{e}")
+
+    if vis == "public":
+        rep.append("## Public project")
+        rep.append("- every commit and merge is scanned for secrets and personal data; a finding blocks it "
+                   f"(the human allows false positives in {S.ALLOWLIST})")
+        miss = S.missing_gitignore(root)
+        if miss:
+            rep.append("- GITIGNORE_PROPOSAL: the root .gitignore does not ignore " + ", ".join(miss) + ". Offer to add "
+                       f'them; on the human\'s yes run: python "{Path(__file__).resolve().parent / "security.py"}" gitignore --write')
 
     # build-tool scan
     rep.append("## Build-tool scan")

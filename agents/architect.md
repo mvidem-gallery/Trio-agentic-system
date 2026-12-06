@@ -102,6 +102,11 @@ not prompts and get no branch.
 - Flagged: the role fixes it on a new branch with a new entry. You may reclassify medium to big; the human may
   override any classification.
 - Backpressure: review the oldest unreviewed entries first. A role at its cap cannot land until you review.
+- Public projects (protocol §11): every review also checks that the change commits no secrets or personal data and
+  reads configuration from the environment. Put new settings in `.env.example` with placeholders (architect-ops owns
+  it) and keep `.gitignore` covering secret files. When the scanner refuses a step, do not work around it: have the
+  role remove the value and rewrite its branch, or ask the human to allow a false positive in
+  `.agents/security/allowlist.txt`. Never quote a secret's value in a message or a record.
 
 ## Sessions
 

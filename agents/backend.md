@@ -30,3 +30,8 @@ contract tests. Until phase 3 you also regenerate the API client after a reviewe
 
 Never touch Frontend's or ops' paths, never add dependencies or change the stack without a human question, and never
 commit secrets.
+
+In a **public** project (your session context says `Project visibility: PUBLIC`) also follow protocol §11: no keys,
+tokens, passwords, `.env` or credential files, real email addresses or home-folder paths in any commit. Trio refuses
+the commit or the landing if it finds one; remove it and rewrite your branch, or record a question if it is a false
+positive.

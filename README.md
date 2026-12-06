@@ -36,6 +36,14 @@ main  ← you only (a PR, or a local merge on your yes)
   set, `/trio:init`, `/trio:start` and the dispatcher stop and ask you to set it (Trio never sets it itself):
   `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`. `merge.py` stays
   the gated path for workers and the normal prompt flow.
+- Every project is **private** or **public**, and `/trio:init` asks you which each time you set one up
+  (`/trio:start` asks once in projects set up before 4.8.0). Private: personal use, no extra rules. Public: published
+  on public GitHub, so Trio keeps secrets and personal data out of every commit. It offers the missing secret-file
+  lines for `.gitignore`, scans the files already committed, and scans every role's `git commit` and every land,
+  prompt merge, release and PR. It looks for private keys, tokens and API keys, passwords, `.env` and credential
+  files, personal email addresses and home-folder paths. A finding blocks the step. You allow false positives in
+  `.agents/security/allowlist.txt`, and switch a project with
+  `python <plugin>/scripts/config.py visibility <private|public>` (only you can).
 - Workers run fully automatically (`bypassPermissions`). Plugin hooks are the local guard: they block writes outside a
   role's paths or worktree, git operations on protected branches, force pushes, PR merges, global installs, network
   tools and paths outside the project. Hooks are an early warning, not a wall; CI becomes the binding gate in phase 2.
@@ -72,7 +80,7 @@ For development, load it straight from a checkout: `claude --plugin-dir C:\path\
 
 | Command | What it does |
 | :-- | :-- |
-| `/trio:init` | Creates `.agents/` (config, role folders, nested `.gitignore`), the `dev` branch and one worktree per role. Checks prerequisites, scans build tools that could look inside `.agents/`. Touches nothing outside `.agents/`. |
+| `/trio:init` | Asks whether the project is private or public, then creates `.agents/` (config, role folders, nested `.gitignore`), the `dev` branch and one worktree per role. Checks prerequisites, scans build tools that could look inside `.agents/`. Touches nothing outside `.agents/` (public projects: `.gitignore` lines only on your yes). |
 | `/trio:start` | Makes the current session Architect: preflight, migrations, crash recovery, `main` → `dev` sync, digests, human-edit reconciliation, then the Architect routine. |
 | `/trio:status` | Read-only overview: versions, open prompt, queue, `dev` vs `main`, worker runs, review backlog, disputes, questions. |
 | `/trio:version` | Read-only: installed plugin version, the project's `.agents/` schema and minimum plugin version, whether a migration is due or the plugin is too old, and this release's changelog. |
@@ -93,6 +101,7 @@ scripts/                        all logic, Python standard library only
   dispatch.py                   starts a worker as its own headless claude process
   merge.py                      open-prompt, land, close-prompt, sync-main, release, open-pr, ...
   build_digests.py  patch_id.py  migrate.py  scan_tools.py  config.py  queue_cmd.py
+  security.py                   private/public visibility, secret and personal-data scan, .gitignore lines
   init_project.py  start.py  status.py  version.py  delete_project.py
 schemas/                        trio.yaml, exit.json, changes.yaml, reviews.yaml
 templates/agents/               the .agents/ skeleton /trio:init copies

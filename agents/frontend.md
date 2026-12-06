@@ -29,3 +29,8 @@ your digest). You never edit the contract or the generated client.
 
 Never share mutable test fixtures with Backend (cross-boundary fixtures belong to architect-ops under the E2E path).
 Never add dependencies without a human question.
+
+In a **public** project (your session context says `Project visibility: PUBLIC`) also follow protocol §11: no keys,
+tokens, passwords, `.env` or credential files, real email addresses or home-folder paths in any commit. Trio refuses
+the commit or the landing if it finds one; remove it and rewrite your branch, or record a question if it is a false
+positive.

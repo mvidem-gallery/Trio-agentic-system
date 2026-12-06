@@ -6,6 +6,12 @@
   "properties": {
     "schema_version": { "type": "integer", "minimum": 1 },
     "plugin_min_version": { "type": "string" },
+    "security": {
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["private", "public"] }
+      }
+    },
     "git": {
       "type": "object",
       "required": ["main_branch", "dev_branch"],

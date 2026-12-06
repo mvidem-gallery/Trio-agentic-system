@@ -8,5 +8,9 @@ plugin needs in this project: its configuration (`trio.yaml`), each role's recor
 - Overview: `/trio:status`.
 - Remove Trio: `/trio:delete` (offers to move the API contract to a product path first).
 
+Whether the project is private or public is `security.visibility` in `trio.yaml`. In a public project, false
+positives of the secret scan are allowed in `security/allowlist.txt` (one `<path glob> [<rule id>]` or
+`match: <exact value>` per line).
+
 Each folder has exactly one writer: `trio.yaml`, `security/` and `ci/` belong to the human, `architect/` to
 Architect, `backend/` and `contracts/` to Backend, `frontend/` to Frontend, `ops/` to architect-ops.

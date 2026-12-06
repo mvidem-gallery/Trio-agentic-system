@@ -11,6 +11,7 @@ import trio_lib as T  # noqa: E402
 import records as R  # noqa: E402
 import build_digests as D  # noqa: E402
 import merge as M  # noqa: E402
+import security as S  # noqa: E402
 
 
 def main():
@@ -21,7 +22,8 @@ def main():
     cfg = T.load_config(root)
     dev = cfg["git"]["dev_branch"]
     out = [f"Trio plugin {T.plugin_version()}, .agents/ schema {cfg.get('schema_version')}, "
-           f"remote: {T.remote_of(cfg) or 'none (local-only)'}"]
+           f"remote: {T.remote_of(cfg) or 'none (local-only)'}",
+           f"Visibility: {S.DESCRIBE.get(S.visibility(cfg), 'not set (/trio:start asks for it)')}"]
     sess = T.read_json(T.agents_dir(root) / "runtime" / "session.json")
     out.append(f"Architect session: {sess['session_id'][:8] + ' since ' + sess['started'] if sess else 'none running'}")
     prompt = T.open_prompt(root, cfg)

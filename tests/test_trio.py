@@ -30,6 +30,7 @@ import merge as M  # noqa: E402
 import records as R  # noqa: E402
 import dispatch  # noqa: E402
 import build_digests as D  # noqa: E402
+import security as S  # noqa: E402
 
 SCRIPTS = ROOT / "scripts"
 PY = sys.executable
@@ -159,7 +160,7 @@ class IdentityTests(unittest.TestCase):
             git(d, "config", "user.email", "human@example.com")
             self.assertIsNone(T.identity_problem(d))
             T.require_identity(d)
-            r = run([PY, str(SCRIPTS / "init_project.py"), "--remote", "none"], d)
+            r = run([PY, str(SCRIPTS / "init_project.py"), "--remote", "none", "--visibility", "private"], d)
             self.assertNotEqual(r.returncode, 5, r.stdout + r.stderr)
             self.assertTrue(T.branch_exists(d, "dev"), r.stdout + r.stderr)
             self.assertEqual(git(d, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "dev"),
@@ -268,7 +269,8 @@ class FlowTests(unittest.TestCase):
             "backend": [".agents/backend/**", ".agents/contracts/**", "server/**"],
             "frontend": [".agents/frontend/**", "web/**"]},
             "commands": {"backend_test": PY + " -c \"print('ok')\""}}))
-        r = run([PY, str(SCRIPTS / "init_project.py"), "--config-json", str(cfgj), "--switch-root"], cls.root)
+        r = run([PY, str(SCRIPTS / "init_project.py"), "--config-json", str(cfgj), "--switch-root",
+                 "--visibility", "private"], cls.root)
         if r.returncode != 0:
             raise AssertionError(r.stdout + r.stderr)
         cls.cfg = T.load_config(cls.root)
@@ -712,6 +714,196 @@ class VersionTests(unittest.TestCase):
     def test_schema_newer_than_plugin(self):
         out = self.version(f"schema_version: {T.SCHEMA_VERSION + 1}\n")
         self.assertIn("Compatibility: PLUGIN_TOO_OLD", out)
+
+
+# test data is assembled from parts so the plugin's own files never hold a whole fake secret
+FAKE_AWS = "AKIA" + "Q3EXAMPLEKEY7ZZ9"
+FAKE_GH = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+FAKE_KEY = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+
+
+class SecretScanTests(unittest.TestCase):
+    def rules(self, line, path="src/app.py", allow=None):
+        return [f["rule"] for f in S.scan_line(path, 1, line, allow or S.Allow())]
+
+    def test_finds_secrets_and_personal_data(self):
+        self.assertEqual(self.rules(FAKE_KEY), ["private-key"])
+        self.assertEqual(self.rules(f'key = "{FAKE_AWS}"'), ["aws-key"])
+        self.assertEqual(self.rules(f"token: {FAKE_GH}"), ["github-token"])
+        self.assertEqual(self.rules('DB_PASSWORD = "hunter2hunter2"'), ["generic-secret"])
+        self.assertEqual(self.rules('const apiKey = "9f8e7d6c5b4a3210"'), ["generic-secret"])
+        self.assertEqual(self.rules("postgres://app:s3cretpass@db.internal:5432/app"), ["url-password"])
+        self.assertEqual(self.rules("contact: jane.doe@gmail.com"), ["personal-email"])
+        self.assertEqual(self.rules(r"path = C:\Users\jane\code\app"), ["home-path"])
+        self.assertEqual(self.rules("cd /home/jane/app"), ["home-path"])
+
+    def test_ignores_placeholders_and_code(self):
+        for line in ('password = "changeme"', 'API_KEY = "<your-api-key>"', 'token = "${GITHUB_TOKEN}"',
+                     'secret = os.environ["SECRET"]', 'password: "xxxxxxxxxx"', "user@example.com",
+                     "git@github.com:org/repo.git", "12345+octo@users.noreply.github.com",
+                     r"C:\Users\<you>\code", "/home/runner/work", "logo@2x.png",
+                     'tokenizer = "bert-base-uncased"', "postgres://user:${DB_PASS}@db/app"):
+            self.assertEqual(self.rules(line), [], line)
+
+    def test_secret_file_names(self):
+        for name in (".env", "config/.env.production", "id_rsa", "keys/id_ed25519", "server.pem", "cert.p12",
+                     "credentials.json", "infra/terraform.tfstate", ".npmrc"):
+            self.assertTrue(S.scan_name(name, S.Allow()), name)
+        for name in (".env.example", ".env.sample", "id_rsa.pub", "src/env.ts", "docs/keys.md"):
+            self.assertEqual(S.scan_name(name, S.Allow()), [], name)
+
+    def test_allowlist(self):
+        allow = S.Allow("# comment\ndocs/**  generic-secret\nfixtures/**\nmatch: jane.doe@gmail.com\n")
+        self.assertEqual(self.rules('password = "hunter2hunter2"', "docs/setup.md", allow), [])
+        self.assertEqual(self.rules(f'k = "{FAKE_AWS}"', "docs/setup.md", allow), ["aws-key"])
+        self.assertEqual(self.rules(f'k = "{FAKE_AWS}"', "fixtures/a.txt", allow), [])
+        self.assertEqual(self.rules("by jane.doe@gmail.com", "src/a.py", allow), [])
+        self.assertEqual(S.scan_name("fixtures/.env", allow), [])
+
+    def test_visibility_text_keeps_the_file(self):
+        base = C.render(C.default_config())
+        self.assertIsNone(S.visibility(T.yaml_load(base)))
+        pub = S.set_visibility_text(base, "public")
+        self.assertEqual(S.visibility(T.yaml_load(pub)), "public")
+        self.assertTrue(pub.startswith(base.rstrip("\n")))
+        priv = S.set_visibility_text(pub, "private")
+        self.assertEqual(S.visibility(T.yaml_load(priv)), "private")
+        self.assertEqual(priv.count("visibility:"), 1)
+        rendered = C.render(C.default_config(visibility="public"))
+        self.assertEqual(S.visibility(T.yaml_load(rendered)), "public")
+        self.assertEqual(C.check(T.with_defaults(T.yaml_load(rendered))), [])
+        bad = T.with_defaults(T.yaml_load(S.set_visibility_text(base, "public").replace("public", "open")))
+        self.assertTrue(C.check(bad))
+
+
+class PublicProjectTests(unittest.TestCase):
+    """init asks for the visibility; a public project refuses commits and merges that add secrets."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="trio-pub-"))
+        self.root = self.tmp / "proj"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.name", "Human")
+        git(self.root, "config", "user.email", "human@example.com")
+        (self.root / "README.md").write_text("hello\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "init")
+
+    def tearDown(self):
+        def onerr(f, p, e):
+            os.chmod(p, 0o700)
+            f(p)
+        run(["git", "worktree", "prune"], self.root)
+        shutil.rmtree(self.tmp, onerror=onerr)
+
+    def init(self, *extra):
+        return run([PY, str(SCRIPTS / "init_project.py"), "--switch-root", *extra], self.root)
+
+    def commit_file(self, rel, text, branch):
+        tmp = M.temp_worktree(self.root, branch)
+        try:
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / rel).write_text(text)
+            git(tmp, "add", "-A")
+            git(tmp, "commit", "-q", "-m", f"Add {rel}")
+            git(self.root, "update-ref", f"refs/heads/{branch}", git(tmp, "rev-parse", "HEAD"))
+        finally:
+            M.drop_worktree(self.root, tmp)
+
+    def test_init_asks_and_public_project_is_gated(self):
+        root = self.root
+        r = self.init()
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("NEEDS_CONFIRMATION visibility", r.stdout)
+        self.assertFalse(T.branch_exists(root, "dev"))
+        self.assertFalse((root / ".agents").exists())
+
+        r = self.init("--visibility", "public")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cfg = T.load_config(root)
+        self.assertEqual(S.visibility(cfg), "public")
+        self.assertIn("GITIGNORE_PROPOSAL", r.stdout)
+        self.assertIn("Secret scan of the committed files: nothing found", r.stdout)
+
+        # the human said yes to the .gitignore lines: committed on dev, as the human
+        r = run([PY, str(SCRIPTS / "security.py"), "gitignore", "--write"], root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        gi = T.show_file(root, "dev", ".gitignore")
+        for line in (".env", ".env.*", "!.env.example", "*.pem", "id_rsa*"):
+            self.assertIn(line + "\n", gi)
+        self.assertEqual(S.missing_gitignore(root), [])
+        self.assertEqual(git(root, "log", "-1", "--format=%an <%ae>", "dev"), "Human <human@example.com>")
+
+        # Architect's commit with a secret in the checkout is refused by the shell guard
+        sess = {"session_id": "s-pub", "started": T.now_iso()}
+        T.write_json(T.runtime_dir(root) / "session.json", sess)
+        a = trio_role.resolve({"session_id": "s-pub", "cwd": str(root)})
+        self.assertEqual(a.role, "architect")
+        self.assertIsNone(guard_shell.check(a, cfg, "git commit -m 'Add x'", str(root)))
+        (root / "settings.py").write_text(f'AWS = "{FAKE_AWS}"\n')
+        reason = guard_shell.check(a, cfg, "git add settings.py && git commit -m 'Add settings'", str(root))
+        self.assertIn("PUBLIC PROJECT", reason or "")
+        self.assertIn("aws-key", reason)
+        self.assertNotIn(FAKE_AWS, reason)  # findings are redacted
+        (root / "settings.py").unlink()
+        self.assertIsNone(guard_shell.check(a, cfg, "git commit -m 'Add x'", str(root)))
+        # only the human changes the visibility
+        self.assertIsNotNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "config.py"}" visibility private', str(root)))
+
+        # a secret added and removed again is still in the history: the merge gate sees every commit
+        git(root, "branch", "feat/x", "dev")
+        self.commit_file("app/config.js", f'const t = "{FAKE_GH}";\n', "feat/x")
+        self.commit_file("app/config.js", "const t = process.env.TOKEN;\n", "feat/x")
+        with self.assertRaises(M.Refused) as cm:
+            M.secret_gate(root, cfg, root, "dev", "feat/x", "merging feat/x into dev")
+        self.assertIn("github-token", str(cm.exception))
+        # the human allows a false positive on dev; then it passes
+        git(root, "branch", "-D", "feat/x")
+        self.commit_file("docs/setup.md", "Example: password = \"hunter2hunter2\"\n", "dev")
+        r = run([PY, str(SCRIPTS / "merge.py"), "release", "--yes", "--skip-tests"], root)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("generic-secret", r.stderr)
+        self.assertIsNone(T.show_file(root, "main", ".agents/trio.yaml"))
+        self.commit_file(".agents/security/allowlist.txt", "docs/**  generic-secret\n", "dev")
+        r = run([PY, str(SCRIPTS / "merge.py"), "release", "--yes", "--skip-tests"], root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIsNotNone(T.show_file(root, "main", ".agents/trio.yaml"))
+
+    def test_private_project_has_no_rules(self):
+        r = self.init("--visibility", "private")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cfg = T.load_config(self.root)
+        self.assertEqual(S.visibility(cfg), "private")
+        self.assertNotIn("GITIGNORE_PROPOSAL", r.stdout)
+        self.commit_file(".env", "TOKEN=" + FAKE_GH + "\n", "dev")
+        M.secret_gate(self.root, cfg, self.root, "main", "dev", "release")  # no refusal
+
+    def test_start_asks_in_projects_without_a_choice(self):
+        r = self.init("--visibility", "private")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # a project set up before 4.8.0: no security section
+        text = T.show_file(self.root, "dev", ".agents/trio.yaml")
+        legacy = "\n".join(l for l in text.splitlines() if "visibility" not in l and not l.startswith("security:"))
+        C.commit_config_on_dev(self.root, legacy + "\n", "Drop visibility")
+        self.assertIsNone(S.visibility(T.load_config(self.root)))
+        start = [PY, str(SCRIPTS / "start.py"), "--session-id", "s-legacy"]
+        r = run(start, self.root)
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("VISIBILITY_NOT_SET", r.stdout)
+        r = run(start + ["--set-visibility", "public"], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Visibility: public", r.stdout)
+        self.assertIn("GITIGNORE_PROPOSAL", r.stdout)
+        self.assertEqual(S.visibility(T.load_config(self.root)), "public")
+        # once set, start does not change it; the human does, in their own shell
+        r = run(start + ["--set-visibility", "private"], self.root)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        r = run([PY, str(SCRIPTS / "config.py"), "visibility", "private"], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(S.visibility(T.load_config(self.root)), "private")
+        r = run([PY, str(SCRIPTS / "config.py"), "visibility", "public"], self.root, env={"TRIO_ROLE": "architect"})
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
 class SkillTextTests(unittest.TestCase):

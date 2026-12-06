@@ -37,8 +37,8 @@ HEADER = """# Trio configuration. Writer: the human ONLY. No role can edit this 
 """
 
 
-def default_config(main="main", dev="dev", remote="none") -> dict:
-    return {
+def default_config(main="main", dev="dev", remote="none", visibility=None) -> dict:
+    cfg = {
         "schema_version": T.SCHEMA_VERSION,
         "plugin_min_version": T.plugin_version(),
         "git": {"main_branch": main, "dev_branch": dev, "prompt_merge": "no-ff", "remote": remote, "autocrlf": "false"},
@@ -50,9 +50,14 @@ def default_config(main="main", dev="dev", remote="none") -> dict:
         "limits": {"unreviewed_cap": 3, "big_lines": 250, "big_files": 8},
         "dispatch": {"timeout_minutes": 60},
     }
+    if visibility:
+        cfg["security"] = {"visibility": visibility}
+    return cfg
 
 
 COMMENTS = {
+    "security": "# private: personal use, no extra rules. public: published on public GitHub; Trio refuses commits\n"
+                "# and merges that add secrets or personal data. Allow a false positive in .agents/security/allowlist.txt.\n",
     "git": "# main: release branch (only the human merges into it). dev: every Trio change lands here first.\n"
            "# remote: none = local-only (D8). Set e.g. origin to enable pushes, PR offers and CI.\n",
     "models": "# Overrides the agent frontmatter defaults.\n",
@@ -67,7 +72,7 @@ COMMENTS = {
 
 def render(cfg: dict) -> str:
     out = [HEADER]
-    order = ["schema_version", "plugin_min_version", "git", "models", "worktrees", "ownership", "paths", "commands",
+    order = ["schema_version", "plugin_min_version", "security", "git", "models", "worktrees", "ownership", "paths", "commands",
              "limits", "dispatch"]
     keys = order + [k for k in cfg if k not in order]
     for k in keys:
@@ -129,6 +134,32 @@ def commit_config_on_dev(root, cfg_text: str, message: str):
         M.drop_worktree(root, tmp)
 
 
+def set_visibility(root, value: str) -> int:
+    """Write security.visibility into trio.yaml on dev (as the human) and report what it means."""
+    import security as S
+    cfg = T.load_config(root)
+    dev = cfg["git"]["dev_branch"]
+    text = T.show_file(root, dev, ".agents/trio.yaml")
+    if text is None:
+        print(f"no .agents/trio.yaml on {dev}", file=sys.stderr)
+        return 1
+    if S.visibility(T.yaml_load(text)) == value:
+        print(f"visibility is already {S.DESCRIBE[value]}")
+        return 0
+    commit_config_on_dev(root, S.set_visibility_text(text, value), f"Mark the project as {value} in Trio settings")
+    print(f"visibility set to {S.DESCRIBE[value]} and committed on {dev}.")
+    if value == "public":
+        miss = S.missing_gitignore(root)
+        if miss:
+            print("Recommended .gitignore lines not present yet: " + ", ".join(miss))
+            print(f'Add them (commits .gitignore on {dev}):  python "{Path(__file__).resolve().parent / "security.py"}" gitignore --write')
+        found = S.scan_tree(root, S.load_allow(root, cfg))
+        if found:
+            print(f"{len(found)} finding(s) in files already committed (removing them does not remove them from "
+                  "history; rotate real secrets before publishing):\n" + S.report(found))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -139,6 +170,8 @@ def main():
     p = sp.add_parser("apply")
     p.add_argument("--message", default="Update Trio settings (.agents/trio.yaml)")
     sp.add_parser("validate")
+    p = sp.add_parser("visibility", help="human only: set the project to private or public and commit it on dev")
+    p.add_argument("value", choices=["private", "public"])
     a = ap.parse_args()
     root = T.find_project_root()
     if not root:
@@ -164,6 +197,12 @@ def main():
         print(f"\nProposed config written to {proposed_path(root)}.\nThe human applies it with:\n"
               f'  ! python "{Path(__file__).resolve()}" apply')
         return 0
+    if a.cmd == "visibility":
+        import os
+        if os.environ.get("TRIO_ROLE"):
+            print("only the human changes the project's visibility", file=sys.stderr)
+            return 2
+        return set_visibility(root, a.value)
     pp = proposed_path(root)
     if not pp.exists():
         print("no proposal pending", file=sys.stderr)
