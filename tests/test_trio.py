@@ -906,6 +906,90 @@ class PublicProjectTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
+class QuietSessionTests(unittest.TestCase):
+    """4.9.0: bookkeeping takes one call per step, and /trio:start points to focus view."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="trio-quiet-"))
+        self.root = self.tmp / "proj"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.name", "Human")
+        git(self.root, "config", "user.email", "human@example.com")
+        (self.root / "README.md").write_text("hello\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "init")
+        r = run([PY, str(SCRIPTS / "init_project.py"), "--switch-root", "--visibility", "private"], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.cfg = T.load_config(self.root)
+
+    def tearDown(self):
+        def onerr(f, p, e):
+            os.chmod(p, 0o700)
+            f(p)
+        shutil.rmtree(self.tmp, onerror=onerr)
+
+    def m(self, *args):
+        return run([PY, str(SCRIPTS / "merge.py"), *args], self.root)
+
+    def test_open_prompt_in_one_call(self):
+        root, cfg = self.root, self.cfg
+        self.assertIn("--record", self.m("open-prompt", "Add orders API").stderr)
+        body = T.runtime_dir(root) / "prompt.md"
+        body.write_text("## Original prompt\nadd an orders API\n\n## Plan\n1. Backend: GET /orders\n", "utf-8")
+        r = self.m("open-prompt", "Add orders API", "--record", str(body))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("opened prompt 0001 on feat/orders-api", r.stdout)
+        self.assertFalse(body.exists())
+        self.assertEqual(T.open_prompt(root, cfg), "feat/orders-api")
+        arch = T.worktree_path(root, cfg, "architect")
+        self.assertEqual(git(arch, "status", "--porcelain"), "")
+        rec = (arch / ".agents/architect/prompts/0001-add-orders-api.md").read_text("utf-8")
+        for line in ("# Prompt 0001: Add orders API", "Status: open", "Branch: feat/orders-api", "Opened: ",
+                     "## Original prompt", "add an orders API", "## Plan", "## Summary"):
+            self.assertIn(line, rec)
+        self.assertEqual(git(arch, "log", "-1", "--format=%s"), "Plan the change to add orders API")
+        self.assertEqual(git(arch, "log", "-1", "--format=%an <%ae>%n%(trailers)").strip(), "Human <human@example.com>")
+        # the next prompt gets the next number
+        self.assertEqual(self.m("next-number").stdout.strip(), "0002")
+
+    def test_dispatch_attaches_files(self):
+        body = T.runtime_dir(self.root) / "prompt.md"
+        body.write_text("## Original prompt\nx\n\n## Plan\ny\n", "utf-8")
+        self.assertEqual(self.m("open-prompt", "Add orders API", "--record", str(body)).returncode, 0)
+        spec = self.root / "01-spec.md"
+        spec.write_text("# Spec\n", "utf-8")
+        brief = T.runtime_dir(self.root) / "tasks" / "orders.md"
+        brief.parent.mkdir(parents=True, exist_ok=True)
+        brief.write_text("Build the orders list.\n", "utf-8")
+        r = run([PY, str(SCRIPTS / "dispatch.py"), "backend", "--task", str(brief), "--title", "orders list",
+                 "--attach", "01-spec.md", "--dry-run"], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        run_id = json.loads(r.stdout)["run_id"]
+        tasks = T.runtime_dir(self.root) / "tasks"
+        text = (tasks / f"{run_id}.md").read_text("utf-8")
+        self.assertIn("## Attached files", text)
+        self.assertIn(str(tasks / f"{run_id}-files" / "01-spec.md"), text)
+        self.assertEqual((tasks / f"{run_id}-files" / "01-spec.md").read_text("utf-8"), "# Spec\n")
+        r = run([PY, str(SCRIPTS / "dispatch.py"), "backend", "--task", str(brief), "--title", "orders list",
+                 "--attach", "missing.md", "--dry-run"], self.root)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot attach", r.stderr)
+
+    def test_start_mentions_focus_view_until_it_is_on(self):
+        conf = self.tmp / "claude-config"
+        conf.mkdir()
+        start = [PY, str(SCRIPTS / "start.py"), "--session-id", "s-view"]
+        r = run(start, self.root, env={"CLAUDE_CONFIG_DIR": str(conf)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("VIEW_TIP", r.stdout)
+        (conf / "settings.json").write_text(json.dumps({"viewMode": "focus"}), "utf-8")
+        r = run(start, self.root, env={"CLAUDE_CONFIG_DIR": str(conf)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("VIEW_TIP", r.stdout)
+        self.assertEqual(json.loads((conf / "settings.json").read_text("utf-8")), {"viewMode": "focus"})
+
+
 class SkillTextTests(unittest.TestCase):
     def test_worker_protocol_includes_record_formats(self):
         import session_context

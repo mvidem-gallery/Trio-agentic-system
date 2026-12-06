@@ -44,6 +44,7 @@ Commands below use `python`. If `python` is not found or is Python 2, run the sa
    | `STOP: syncing main into dev failed` | 0 | A `main` → `dev` merge conflict is a human question. Present it and wait. |
    | `GITIGNORE_PROPOSAL: ...` | 0 | Public project whose `.gitignore` misses secret-file lines. Offer to add them; on the human's yes run the command it prints. |
    | `STOP: this project is already <x>` | 4 | Only the human changes the visibility, in their own shell, with the command it prints. |
+   | `VIEW_TIP: ...` | 0 | Add the one-line **Notes** tip about `/focus` to the startup message. Never change Claude Code settings yourself. |
 
    Any other non-zero exit code: show the output exactly as printed and stop.
 
@@ -90,7 +91,13 @@ Reply **yes** to continue it, or **park** to keep it open and start something el
 
 **Queue**
 <n> prompt(s). Next: <first entry, shortened>
+
+**Notes**
+For a quieter view that shows only the prompt, a one-line summary of tool calls and the final answer, run `/focus`
+(needs the fullscreen renderer: `/tui fullscreen`).   (only when VIEW_TIP)
 ```
+
+While you work, follow "Showing progress" in `architect.md`: one plain sentence per step, one script call per step.
 
 ## Troubleshooting
 

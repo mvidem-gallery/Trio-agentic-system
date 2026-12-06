@@ -24,6 +24,23 @@ import config as C  # noqa: E402
 AUTOMATIC_MODES = {"bypassPermissions", "auto", "dontAsk"}
 
 
+def view_mode(root) -> str | None:
+    """Claude Code's `viewMode` setting (default, verbose or focus), read-only, highest precedence first.
+    Trio never writes Claude Code settings; /focus is the human's own toggle."""
+    import json
+    import os
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
+    for f in (Path(root) / ".claude" / "settings.local.json", Path(root) / ".claude" / "settings.json",
+              home / "settings.json"):
+        try:
+            v = json.loads(f.read_text("utf-8")).get("viewMode")
+        except Exception:
+            continue
+        if v:
+            return str(v)
+    return None
+
+
 def repair_worktrees(root, cfg, out):
     T.git(root, "worktree", "prune", check=False)
     start_ref = T.open_prompt(root, cfg) or cfg["git"]["dev_branch"]
@@ -160,6 +177,10 @@ def main():
                    "(or pick Bypass permissions / Auto in the mode picker), then /trio:start again.")
     else:
         rep.append(f"- permission mode: {mode or 'unknown'}")
+    if view_mode(root) != "focus":
+        rep.append("- VIEW_TIP: Claude Code shows every tool call in full. For a quieter view the human can run /focus "
+                   "(prompt, one-line tool summary and the final answer; needs the fullscreen renderer, /tui fullscreen). "
+                   "Mention it once in the startup message.")
     want = cfg["models"].get("architect", "opus")
     rep.append(f"- Architect model should be '{want}' (if the session runs another model, ask the human to use /model {want}).")
 

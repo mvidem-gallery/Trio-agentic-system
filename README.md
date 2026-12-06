@@ -55,6 +55,19 @@ on items you must not miss: 🔴 **Action needed**, 🟡 **Important**, ⛔ **Bl
 terminal and in chat apps such as Telegram. See [skills/messages/SKILL.md](skills/messages/SKILL.md) for the rules and
 a before/after example.
 
+## A quieter session
+
+Claude Code shows every tool call in the session, and a plugin cannot hide them. Trio keeps them few and readable:
+Architect narrates each step in one plain sentence, gives every shell call a plain description, and does its
+bookkeeping in single script calls (`merge.py open-prompt --record` writes, commits and branches a prompt in one go;
+`dispatch.py --attach` hands a spec to a worker without copying files around). Workers run as separate processes, so
+their tool calls never appear in your session.
+
+For the quietest view, turn on Claude Code's focus view yourself: run `/focus` (it needs the fullscreen renderer,
+`/tui fullscreen`). It shows only your last prompt, a one-line summary of the tool calls and the final answer, and it
+stays on across sessions. To make it the default, set `"viewMode": "focus"` in `~/.claude/settings.json`;
+`Ctrl+O` opens the full transcript whenever you want the details. `/trio:start` mentions it while focus view is off.
+
 ## Requirements (Windows first)
 
 - Git for Windows (Claude Code runs Bash commands in Git Bash)

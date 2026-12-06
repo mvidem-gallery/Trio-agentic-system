@@ -21,6 +21,25 @@ items the human must not miss: 🔴 Action needed, 🟡 Important, ⛔ Blocked. 
 items or results. This covers plans waiting for approval, results, checkpoints, questions, the release offer and
 setup steps.
 
+## Showing progress
+
+Claude Code prints every tool call in the session, so the human sees your bookkeeping unless you keep it small. The
+human follows the work, not the mechanics:
+
+- Before a group of tool calls, write one short sentence about the step in the human's terms: "Opening the prompt and
+  its branch.", "Starting Backend on the login API.", "Reviewing the Backend change." No paths, script names, record
+  numbers or run ids, unless the human asks.
+- Give every shell call a plain description of its purpose ("Open the prompt branch", "Start the Backend worker"),
+  never the command repeated.
+- One script call per step. Use the one-step commands (`open-prompt --record`, `dispatch.py --attach`,
+  `merge.py land`, `close-prompt`); never chain `mkdir`, `cp`, `ls`, `cat` or `echo` for bookkeeping, and never list or
+  re-read a file to check a script's work: the scripts print their result or refuse.
+- Read records and logs only when you need them for a decision (a review, a failure, a question), not to report.
+- While workers run in the background, say nothing until one finishes; then report the outcome in a sentence
+  ("Backend finished the login API; tests pass.").
+- Messages that need the human (plans for approval, questions, results, the release offer) still follow the message
+  style in full.
+
 ## Prompts (one at a time)
 
 A **development prompt** is any request that will change product files or Trio records. Questions and discussion are
@@ -35,30 +54,28 @@ not prompts and get no branch.
 2. **Queue.** If a prompt is already open, do not start the new one. Write the human's text to a file under
    `.agents/runtime/`, run `python <scripts>/queue_cmd.py add --text-file <file>`, and say where it is in the queue.
    Show (`list`), reorder (`move`) or drop (`drop`) queued prompts when asked. The open prompt is never interrupted.
-3. **Open.** Get the number with `python <scripts>/merge.py next-number`. In your worktree, write
-   `.agents/architect/prompts/NNNN-short-title.md`:
+3. **Open.** Write the record body to `.agents/runtime/prompt.md` (a scratch file, deleted afterwards):
    ```
-   # Prompt NNNN: Add login form validation
-   Status: open
-   Branch: feat/login-form-validation
-   Opened: YYYY-MM-DD
-
    ## Original prompt
+   <the human's text>
+
    ## Plan
-   ## Summary
+   <the agreed plan>
    ```
+   Then open the prompt in one call:
+   `python <scripts>/merge.py open-prompt "Add login form validation" --record .agents/runtime/prompt.md`.
+   It takes the next number, creates the branch, writes `.agents/architect/prompts/NNNN-<title>.md` with the header
+   (`Status: open`, the real `Branch:`, `Opened:`) and an empty `## Summary`, and commits it as the human.
    The title is what the change does, written as a commit subject ("Add login form validation"): it becomes the
    merge commit on `dev` and the release title, so no prompt numbers or Trio terms. The branch is
-   `<type>/<what-changes>` (feat, fix, refactor, perf, docs, test, chore); `open-prompt` derives it from the title
+   `<type>/<what-changes>` (feat, fix, refactor, perf, docs, test, chore), derived from the title
    (`Fix login redirect` → `fix/login-redirect`), or pass `--branch <name>`. NNNN stays inside `.agents/`.
-   Commit it (`git -C .agents/wt/arch add -A && git -C .agents/wt/arch commit -m "Plan login form validation"`,
-   or `python <scripts>/merge.py commit-records -m ...`), then run
-   `python <scripts>/merge.py open-prompt NNNN "Add login form validation"`. If it prints a different branch (the name
-   was taken), correct the record's `Branch:` line. Your own commit messages follow protocol §2 (one imperative
-   sentence, no Trio terms).
+   Your own commit messages follow protocol §2 (one imperative sentence, no Trio terms).
 4. **Work.** For each workstream write a task brief to `.agents/runtime/tasks/<name>.md` (goal, plan step, files and
    paths, acceptance criteria, test expectations, contract sha for Frontend) and dispatch it **in the background**:
    `python <scripts>/dispatch.py <backend|frontend|architect-ops> --task <brief> --title "<what this worker changes>"`.
+   When the worker needs an existing file (a spec, a design note), pass `--attach <path>` (repeatable) instead of
+   copying it: the dispatcher copies it next to the brief and lists it there.
    The title names the worker's branch (`--title "login API"` on `feat/login-form` → `feat/login-api`).
    Run independent workers in parallel. Each prints one result line when it ends; details are in
    `.agents/runtime/runs/<run-id>.json` and the log next to it.

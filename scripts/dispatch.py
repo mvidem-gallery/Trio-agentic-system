@@ -1,7 +1,10 @@
 """Starts a worker as its own headless Claude Code process (spec §4.1, §4.6).
 
     python dispatch.py <backend|frontend|architect-ops> --task <brief.md> --title <short-title>
-                       [--timeout-minutes N] [--dry-run]
+                       [--attach <file> ...] [--timeout-minutes N] [--dry-run]
+
+--attach copies a file the worker needs (a spec, a design note, a sample) into the run's task folder and lists it
+in the brief, so Architect never copies files around by hand.
 
 Architect runs this through Bash in the background. When the worker ends, the
 dispatcher reads <worktree>/.agents/runtime/exit.json, writes
@@ -225,6 +228,8 @@ def main(argv=None):
     ap.add_argument("role", choices=T.WORKERS)
     ap.add_argument("--task", required=True, help="task brief (markdown)")
     ap.add_argument("--title", required=True, help="what this worker changes, a few words ('login API'); names its branch, e.g. feat/login-api")
+    ap.add_argument("--attach", action="append", default=[], metavar="FILE",
+                    help="a file the worker needs (spec, design note); copied next to the brief and listed in it")
     ap.add_argument("--timeout-minutes", type=int)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
@@ -254,7 +259,23 @@ def main(argv=None):
     tasks = rt / "tasks"
     tasks.mkdir(parents=True, exist_ok=True)
     task_file = tasks / f"{run_id}.md"
-    T.write_text(task_file, Path(a.task).read_text("utf-8"))
+    text = Path(a.task).read_text("utf-8")
+    if a.attach:
+        files_dir = tasks / f"{run_id}-files"
+        listed = []
+        for src in a.attach:
+            sp = Path(src)
+            if not sp.is_absolute():
+                sp = Path.cwd() / sp
+            if not sp.is_file():
+                print(f"[trio] cannot attach {src}: no such file", file=sys.stderr)
+                return 1
+            files_dir.mkdir(parents=True, exist_ok=True)
+            dst = files_dir / sp.name
+            shutil.copyfile(sp, dst)
+            listed.append(f"- {dst} (copy of {src})")
+        text = text.rstrip("\n") + "\n\n## Attached files\nRead these before you start:\n" + "\n".join(listed) + "\n"
+    T.write_text(task_file, text)
     build_digests.build_all(root, cfg, [role])
     exit_file = wt / ".agents" / "runtime" / "exit.json"
     exit_file.parent.mkdir(parents=True, exist_ok=True)

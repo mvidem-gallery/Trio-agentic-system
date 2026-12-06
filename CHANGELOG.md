@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.9.0 (2026-12-06): quieter sessions
+
+- Architect narrates the work at the level of the task: one plain sentence per step ("Opening the prompt and its
+  branch.", "Backend finished the login API; tests pass."), plain descriptions on shell calls, no paths, script names
+  or ids unless asked. New section "Showing progress" in the Architect role prompt; the message style points to it.
+- Bookkeeping takes one call per step. `merge.py open-prompt "<title>" --record <file>` takes the next number,
+  creates the branch, writes the prompt record with its header (`Status`, the real `Branch`, `Opened`) and commits
+  it; the record body comes from a scratch file under `.agents/runtime/`. The old `next-number`, write, commit and
+  `open-prompt NNNN` sequence still works.
+- `dispatch.py --attach <file>` (repeatable) copies a spec or design note next to the worker's brief and lists it
+  there, replacing hand-made `mkdir` / `cp` steps.
+- `/trio:start` reads Claude Code's `viewMode` setting (never writes it) and, while focus view is off, adds a one-line
+  tip to the startup message: `/focus` shows only the prompt, a one-line tool summary and the final answer. A
+  plugin cannot hide Claude Code's tool calls itself; the README section "A quieter session" explains the options.
+- Tests: one-step prompt opening (number, branch, header, commit, scratch file removed), attaching files to a
+  worker brief, and the focus-view tip.
+
 ## 4.8.0 (2026-12-06): private and public projects
 
 - `/trio:init` asks every time whether the project is **private** (personal use, no extra rules) or **public**

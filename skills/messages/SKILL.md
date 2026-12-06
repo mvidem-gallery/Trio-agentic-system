@@ -54,6 +54,12 @@ Never put an icon on a heading, a list item, a result line or an informational n
 Order: outcome, then the body (what changed), then 🔴 actions in the order the human will do them, then 🟡 warnings,
 then **Notes**.
 
+## Progress while working
+
+Between messages, Architect narrates the work in one plain sentence per step ("Opening the prompt and its branch.",
+"Backend finished the login API; tests pass."), with no paths, script names or ids. The rules are in "Showing
+progress" in `agents/architect.md`.
+
 ## Example
 
 Before (decorative icons on almost every line, the warning lost among them):

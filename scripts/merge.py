@@ -2,8 +2,12 @@
 
 Commands
   next-number                 print the next free prompt number (NNNN; used only inside .agents/)
-  open-prompt NNNN TITLE      create the prompt branch from dev, named after the change: "Add login form" ->
-                              feat/login-form (--branch NAME to choose it). TITLE becomes the merge commit subject.
+  open-prompt [NNNN] TITLE --record FILE
+                              one step: take the next number, create the prompt branch from dev, named after the
+                              change ("Add login form" -> feat/login-form; --branch NAME to choose it), write the
+                              prompt record from FILE (its "## Original prompt" / "## Plan" body) with the header
+                              filled in, and commit it. TITLE becomes the merge commit subject. Without --record,
+                              NNNN is required and the record must already be committed (older flow).
   commit-records -m MSG       commit Architect's records in its worktree (as the human's own git identity)
   land                        land the current work branch of a role's worktree into the prompt branch
                               (runs from the worktree; role from TRIO_ROLE or --role)
@@ -177,7 +181,7 @@ def ensure_role_worktree(root, cfg, role, start_ref) -> Path:
 
 
 # ------------------------------------------------------------------ commands
-def cmd_next_number(root, cfg, a):
+def next_number(root, cfg) -> str:
     nums = [0]
     for ref in (cfg["git"]["dev_branch"], T.idle_records(root), T.open_prompt(root, cfg)):
         if ref and T.rev(root, ref):
@@ -186,14 +190,43 @@ def cmd_next_number(root, cfg, a):
         n = T.prompt_number(root, b)
         if n.isdigit():
             nums.append(int(n))
-    print(f"{max(nums) + 1:04d}")
+    return f"{max(nums) + 1:04d}"
+
+
+def cmd_next_number(root, cfg, a):
+    print(next_number(root, cfg))
+
+
+def record_text(num: str, title: str, branch: str, body: str) -> str:
+    """The prompt record: a filled-in header, then Architect's body (original prompt, plan), then ## Summary."""
+    body = body.strip("\n")
+    lines = body.splitlines()
+    if lines and lines[0].startswith("# "):  # a header the Architect wrote itself is replaced
+        lines = [l for l in lines[1:] if not re.match(r"(Status|Branch|Opened):", l)]
+    body = "\n".join(lines).strip("\n")
+    if "## Summary" not in body:
+        body += "\n\n## Summary\n"
+    return (f"# Prompt {num}: {title}\nStatus: open\nBranch: {branch}\nOpened: {T.now_iso()[:10]}\n\n"
+            f"{body.rstrip()}\n")
 
 
 def cmd_open_prompt(root, cfg, a):
     if T.open_prompt(root, cfg):
         raise Refused(f"prompt {T.open_prompt(root, cfg)} is still open. Only one prompt runs at a time; "
                       "add the new one to .agents/queue.yaml instead.")
-    num = a.number.zfill(4)
+    if a.title is None:  # open-prompt "Title" --record FILE: the number is taken automatically
+        a.number, a.title = None, a.number
+    if not a.title:
+        raise Refused("give the title of the change: open-prompt \"Add login form validation\" --record <file>")
+    body = None
+    if a.record:
+        try:
+            body = Path(a.record).read_text("utf-8")
+        except OSError as e:
+            raise Refused(f"cannot read the record body {a.record}: {e}")
+    elif not a.number:
+        raise Refused("give --record <file> (the prompt's original text and plan), or the prompt number")
+    num = (a.number or next_number(root, cfg)).zfill(4)
     want = a.branch or T.branch_name(a.title)
     if not T.valid_branch_name(root, want):
         raise Refused(f"'{want}' is not a valid branch name")
@@ -220,9 +253,23 @@ def cmd_open_prompt(root, cfg, a):
         if idle:
             T.git(root, "branch", "-D", idle)
         push(root, cfg, pbranch)
-    print(f"[trio] opened {pbranch} from {dev}. Architect records branch: {rb}")
-    if pbranch != want:
-        print(f"[trio] '{want}' was taken, so the branch is {pbranch}. Put that in the prompt record's Branch line.")
+    if body is None:
+        print(f"[trio] opened {pbranch} from {dev}. Architect records branch: {rb}")
+        if pbranch != want:
+            print(f"[trio] '{want}' was taken, so the branch is {pbranch}. Put that in the prompt record's Branch line.")
+        return
+    rel = f".agents/architect/prompts/{num}-{T.slugify(a.title, 40) or 'prompt'}.md"
+    T.write_text(arch / rel, record_text(num, a.title, pbranch, body))
+    msg = "Plan the change to " + a.title[:1].lower() + a.title[1:]
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_commit_records(root, cfg, argparse.Namespace(message=msg))
+    try:
+        Path(a.record).unlink()
+    except OSError:
+        pass
+    print(f"[trio] opened prompt {num} on {pbranch}; plan recorded in {rel}")
 
 
 def _changed_files(cwd, base, head="HEAD") -> list[str]:
@@ -717,8 +764,10 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("next-number")
     p = sp.add_parser("open-prompt")
-    p.add_argument("number")
-    p.add_argument("title", help="what the change does, as a commit subject: 'Add login form validation'")
+    p.add_argument("number", help="prompt number (optional with --record), or the title when no number is given")
+    p.add_argument("title", nargs="?", help="what the change does, as a commit subject: 'Add login form validation'")
+    p.add_argument("--record", help="markdown with the prompt's '## Original prompt' and '## Plan'; Trio adds the "
+                                    "header, writes the record and commits it")
     p.add_argument("--branch", help="branch name to use instead of the one derived from the title (e.g. fix/login)")
     p = sp.add_parser("land")
     p.add_argument("--role", choices=T.ROLES)
