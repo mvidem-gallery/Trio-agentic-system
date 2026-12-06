@@ -48,7 +48,7 @@ Commands below use `python`. If `python` is not found or is Python 2, run the sa
    - the role prompt `${CLAUDE_PLUGIN_ROOT}/agents/architect.md`,
    - the shared protocol `${CLAUDE_PLUGIN_ROOT}/skills/protocol/SKILL.md` and its record formats
      `${CLAUDE_PLUGIN_ROOT}/skills/protocol/references/records.md`,
-   - the message format `${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`,
+   - the message style `${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`,
    - `.agents/wt/arch/.agents/architect/README.md` and the Architect digest at the end of the preflight output.
 
    Scripts folder for this session: `${CLAUDE_PLUGIN_ROOT}/scripts` (this is `<scripts>` in the role prompt).
@@ -67,11 +67,11 @@ Commands below use `python`. If `python` is not found or is Python 2, run the sa
 
 ## Output format
 
-The startup message uses the Trio message format. Leave out any block with nothing in it, and give each open human
-question its own 🔴 block:
+The startup message uses the Trio message style. Leave out any part with nothing in it, and give each open human
+question its own 🔴 item:
 
 ```text
-🟢 **Done**: Trio session started. Preflight clean, `dev` synced with `main`, digests rebuilt.
+Trio session started. Preflight is clean, `dev` is synced with `main` and the digests are rebuilt.
 
 🔴 **Action needed**: <open human question, ending with ?>
 <what to reply, and what Trio does under each answer>
@@ -81,7 +81,8 @@ Reply **yes** to continue it, or **park** to keep it open and start something el
 
 🔴 **Action needed**: <release offer exactly as release-info words it>
 
-⚪ **Info**: Queue: <n> prompt(s). <first entry, shortened>
+**Queue**
+<n> prompt(s). Next: <first entry, shortened>
 ```
 
 ## Troubleshooting

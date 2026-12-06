@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.7.0 (2026-12-06): professional message style
+
+- The `messages` skill is now a style guide, not a block format: messages open with the outcome in one sentence, use
+  plain bold section headings (**Changes**, **Next steps**, **Notes**) and a neutral, precise tone without filler.
+- Icons are kept for items the human must not miss: 🔴 **Action needed**, 🟡 **Important**, ⛔ **Blocked**. 🟢 Done and
+  ⚪ Info are gone, and no other emoji are allowed, including on headings, list items and UI button names.
+- Output templates in `/trio:start`, `/trio:status`, `/trio:version`, `/trio:init`, `/trio:delete` and the Architect
+  role prompt follow the new style; the `/trio:version` evals check for it.
+
 ## 4.6.0 (2026-12-06): commits under your own git identity
 
 - Every commit, merge and revert Trio makes in a project now carries your own git identity, `user.name` and

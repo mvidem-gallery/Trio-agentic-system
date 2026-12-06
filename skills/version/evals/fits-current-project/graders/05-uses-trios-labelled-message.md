@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The reply uses Trio's labelled message blocks (a marker such as 🟢 **Done** or ⚪ **Info** at the start of each block)
+The reply follows Trio's message style: it opens with the verdict as a plain sentence and uses no decorative emoji (no 🟢 or ⚪; icons only on action, warning or blocked items)

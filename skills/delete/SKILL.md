@@ -51,7 +51,7 @@ if `python` is not found or is Python 2, run the same command with `python3`.
 
 ## Output format
 
-Use the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). The final confirmation is:
+Use the Trio message style (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). The final confirmation is:
 
 ```text
 🟡 **Important**: This deletes for good:
@@ -60,7 +60,7 @@ Use the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). 
 3. .agents/ (committed as a removal on dev) and the local .agents/ folder
 4. dev   (only with --delete-dev)
 
-⚪ **Info**: Kept: main<, dev><, records on the trio/archive tag><, contract moved to <path>>
+**Kept**: main<, dev><, records on the trio/archive tag><, contract moved to <path>>
 
 🔴 **Action needed**: Delete Trio from this project?
 Reply **yes** to delete everything listed above, or **no** to stop with nothing deleted.

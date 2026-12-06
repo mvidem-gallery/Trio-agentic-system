@@ -34,23 +34,24 @@ No arguments; anything in `$ARGUMENTS` is ignored.
 
 ## Output format
 
-Use the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). Flagged items come first, then state.
-Leave out any block with nothing in it.
+Use the Trio message style (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). Flagged items come first, then state.
+Leave out any line with nothing in it.
 
 ```text
 🟡 **Important**: <n> open dispute(s): <id> <title>, ...
 🟡 **Important**: <n> open human question(s): <title>, ...
 🟡 **Important**: <role> has <n> unreviewed changes (cap <cap>)
 
-⚪ **Info**: Open prompt: <prompt branch> (<work branch>: <n> commit(s) not landed), or none
-⚪ **Info**: Queue (<n>): <first entries, shortened>
-⚪ **Info**: `dev` is <n> commit(s) ahead of `main` (<prompts it holds>)
-⚪ **Info**: Worker runs: <run id> <role> <state>, ... (failed runs first)
+**State**
+- Open prompt: <prompt branch> (<work branch>: <n> commit(s) not landed), or none
+- Queue (<n>): <first entries, shortened>
+- `dev` is <n> commit(s) ahead of `main` (<prompts it holds>)
+- Worker runs: <run id> <role> <state>, ... (failed runs first)
 
 🔴 **Action needed**: <release offer, only when dev is ahead of main>
 ```
 
-Show unreviewed changes as 🟡 only when a role is at or over its cap; otherwise put the counts in an ⚪ line.
+Flag unreviewed changes with 🟡 only when a role is at or over its cap; otherwise put the counts under **State**.
 
 ## Troubleshooting
 

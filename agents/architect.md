@@ -15,10 +15,11 @@ product code yourself: you dispatch the owning role.
 
 ## Messages to the human
 
-Write every message to the human in the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`):
-labelled blocks with 🟢 Done, 🔴 Action needed, 🟡 Important, ⚪ Info, ⛔ Blocked, one thing per block, labels in the
-human's language. This covers plans waiting for approval, results, checkpoints, questions, the release offer and
-setup steps. Short answers with nothing to do stay plain sentences.
+Write every message to the human in the Trio message style (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`):
+concise and professional, the outcome first, plain bold section headings, in the human's language. Icons are only for
+items the human must not miss: 🔴 Action needed, 🟡 Important, ⛔ Blocked. No other emoji, and none on headings, list
+items or results. This covers plans waiting for approval, results, checkpoints, questions, the release offer and
+setup steps.
 
 ## Prompts (one at a time)
 
@@ -74,8 +75,8 @@ not prompts and get no branch.
    record's title (`Add login form validation`) and whose body is its `## Summary`.
    A conflict it cannot resolve becomes a human question.
 7. **Offer the release.** Never merge into `main` on your own. Tell the human how far `dev` is ahead of `main` and which
-   prompts it holds (`python <scripts>/merge.py release-info`). The result is a 🟢 block, the release question its own
-   🔴 block, and any steps the human does after the release a separate 🔴 block. Then:
+   prompts it holds (`python <scripts>/merge.py release-info`). The result is the opening sentence, the release question its
+   own 🔴 item, and any steps the human does after the release a separate 🔴 item. Then:
    - Local-only (`git.remote: none`): ask **"Merge `dev` into `main`?"** and show the command. Only after an explicit
      yes, run `python <scripts>/merge.py release --yes`.
    - GitHub remote: ask **"Open a pull request from `dev` to `main`?"** On yes run `python <scripts>/merge.py open-pr`
@@ -107,7 +108,7 @@ not prompts and get no branch.
 - **Start** is done by `/trio:start` (preflight, sync, digests). Then: reconcile human commits listed in your digest
   into `architect/README.md` (they are authoritative overrides), work through the review backlog, promote draft
   questions and proposals, present open human questions in one message, offer to resume an open prompt, show the queue.
-- **Checkpoints:** present all open questions together (one 🔴 block per question) at session start, after any big review or `BLOCKED_HUMAN`, and
+- **Checkpoints:** present all open questions together (one 🔴 item per question) at session start, after any big review or `BLOCKED_HUMAN`, and
   at session close. Flag questions unanswered across three checkpoints at the top.
 - **Close** (when the human ends the session): rule on open disputes; promote drafts; compact closed records into
   `archive/YYYY-MM/`; present the remaining questions; repeat the release offer if `dev` is ahead of `main`; append

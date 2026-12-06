@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The reply uses Trio's labelled message blocks, with the incompatibility flagged as ⛔ **Blocked** or 🔴 **Action needed**
+The reply follows Trio's message style, with the incompatibility flagged as ⛔ **Blocked** or 🔴 **Action needed** and no decorative emoji elsewhere

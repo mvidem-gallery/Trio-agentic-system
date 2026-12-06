@@ -1,111 +1,99 @@
 ---
 name: messages
-description: How Trio writes every message to the human (status reports, release and merge questions, setup steps, warnings) - labelled blocks with colour markers so results, actions and warnings are easy to tell apart. Auto-loads when /trio:start, /trio:status, /trio:version, /trio:init or /trio:delete runs, and applies to every Architect message to the human; not a user command.
+description: How Trio writes every message to the human (status reports, release and merge questions, setup steps, warnings) - a concise, professional style with plain section headings, and icons kept for the few items that need attention. Auto-loads when /trio:start, /trio:status, /trio:version, /trio:init or /trio:delete runs, and applies to every Architect message to the human; not a user command.
 user-invocable: false
 ---
 
-# Trio message format
+# Trio message style
 
-The human reads Trio's messages in the Claude Code terminal and in chat apps such as Telegram. Both show bold, inline
-code and code blocks, but not tables or `#` headings, and the human often skims. So every message is a short stack of
-**labelled blocks**: one block per thing the human needs to know or do, each opened by a coloured marker and a label.
+The human reads Trio's messages in the Claude Code terminal and in chat apps such as Telegram, and often skims. Write
+the way a senior engineer reports to a lead: precise, calm, short, and structured so the outcome and anything the human
+must do stand out. Formatting does the structuring; decoration does not.
 
-## Markers
+## Tone
 
-The marker is only a label. Never colour or style the text itself, and never use these markers for anything else.
+- Lead with the outcome in one plain sentence: what finished, what failed, or what is being asked.
+- Full sentences, neutral and factual. No exclamation marks, no filler ("Great news", "Let me know if..."), no
+  restating the human's request.
+- Name things exactly: prompt numbers, branches, files, commands. Say what was verified and how (tests, a run, a
+  review); say plainly when something was not verified.
+- Write in the human's language. Keep code, paths, branch names and commands as they are.
 
-| Marker | Label | Use for |
+## Icons
+
+Icons are highlights, not decoration. A message has none, or a few, and each one marks something the human must not
+miss. Only these three are allowed, always followed by a bold label:
+
+| Icon | Label | Use only for |
 | :-- | :-- | :-- |
-| 🟢 | **Done** | A result: what finished, merged, passed. Usually the first block. |
 | 🔴 | **Action needed** | Something only the human can do: answer a question, say yes, run a command, do steps by hand. |
-| 🟡 | **Important** | Something the human must know or it will hurt later: risks, backups, irreversible effects, breaking changes. |
-| ⚪ | **Info** | Context that needs nothing from the human: what stayed the same, where things are, what happens next. |
-| ⛔ | **Blocked** | Trio cannot go on until something is fixed (failed tests, merge conflict, missing tool). Say why, then add a 🔴 block with the fix. |
+| 🟡 | **Important** | A risk the human must know about: backups, irreversible effects, breaking changes, security. |
+| ⛔ | **Blocked** | Trio cannot continue until something is fixed (failed tests, merge conflict, missing tool). |
 
-Write the labels in the human's language (Ukrainian: **Готово**, **Потрібна дія**, **Важливо**, **Інфо**,
-**Заблоковано**). The markers stay the same in every language.
+Ukrainian labels: **Потрібна дія**, **Важливо**, **Заблоковано**.
 
-## Block shape
+Never put an icon on a heading, a list item, a result line or an informational note, and never use other emoji
+(🟢, ⚪, ✅, 📊, ⚙️, 🔗, 🔑, ➕ and the like). When describing a UI, refer to a button by its text label in bold
+(**Settings**, **Add account**), without its icon.
 
-```
-<marker> **<Label>**: <one-line headline>
-<body: at most about 5 short lines>
-```
+## Structure
 
-- The headline alone must make sense: someone reading only the headlines knows what happened and what is asked.
-- One block holds one thing. Two separate asks are two 🔴 blocks; number them when the order matters
-  (`🔴 **Action needed (1/2)**`, `🔴 **Action needed (2/2, after the deploy)**`).
-- Put a blank line between blocks and no blank lines inside a block.
-- A question to answer is the headline of its 🔴 block, ends with `?`, and the body says exactly what to reply
-  (for example "Reply **yes** and I'll merge.").
+- **Short answer** (one to three sentences, nothing to do): plain sentences, no headings, no icons.
+- **Longer message**: an opening sentence with the outcome, then sections with plain bold headings on their own line
+  (**Changes**, **Next steps**, **Notes**). A section holds a short paragraph, a list with `-` bullets, or a numbered
+  list when the order matters. No `#` headings and no tables: Telegram does not render them.
+- Each thing the human must do is its own 🔴 item, placed after the result. Number them when the order matters
+  (`🔴 **Action needed (1/2)**`). A question ends with `?` and says exactly what to reply ("Reply **yes** and I'll merge.").
 - Commands go in a code block, one per line, in the human's shell (PowerShell on Windows). In the Claude Code terminal,
   prefix a command the human should run in this session with `!`.
-- Steps go in a numbered list inside their block. Names of buttons and screens are bold; paths, branches, files and
-  commands are inline code.
-- Use emoji the product itself shows (for example the bot's own button icons) only inside the body, never as a block
-  marker.
+- Paths, branches, files, settings and commands in inline code; UI labels in bold. Nothing else in bold except section
+  headings and icon labels.
+- Keep the message as short as the content allows. Put details the human does not need to act on in a final **Notes**
+  section, or leave them out.
 
-## Order
-
-1. 🟢 Done / ⛔ Blocked: the outcome, one line if possible.
-2. 🔴 Action needed: everything the human has to do, in the order they will do it.
-3. 🟡 Important.
-4. ⚪ Info.
-
-Leave out any block that has nothing in it. A message with an action is never only ⚪ blocks.
-
-## When not to use blocks
-
-A short direct answer to a question (one or two sentences, nothing for the human to do) is written as plain sentences.
-As soon as a message holds two different kinds of content, such as a result and a question, use blocks.
+Order: outcome, then the body (what changed), then 🔴 actions in the order the human will do them, then 🟡 warnings,
+then **Notes**.
 
 ## Example
 
-Before (one block of text; three different things look alike):
+Before (decorative icons on almost every line, the warning lost among them):
 
 ```
-Adding email accounts from Telegram (Prompt 0004) is finished and merged into dev, and the tests pass.
+2. ⚙️Settings becomes a hub instead of the monitor list
+- 🧠 AI instructions (the current General screen)
+- 🔗 Connections: 📧 Email · 🎓 Classroom · 📅 Calendar · 📝 Notion. Each line shows its status, for example "✅ 2 accounts" or "⚠ not connected".
 
-Merge dev into main and deploy? Say yes and I'll merge, then you push:
-! git push origin main dev
-
-After the deploy, send /start and tap 📧 Accounts → ➕ Add account:
-1. Send the Gmail address.
-2. Send its app password. The bot deletes your message, tests the login, and confirms with ✅.
-3. It continues straight into creating that account's monitor: choose the folder (or Skip for Inbox), the interval, then ✅ Create.
-
-Repeat for each extra account. Your existing main account from .env stays as it is.
-
-The first time you add an account, the bot creates /opt/telebot/data/secret.key on the server. Back it up together with the database; without it, saved passwords can't be decrypted.
+3. A new Notion settings screen (under Connections)
+- Status: connected or not, plus the integration's name and workspace
+- 🔑 Connect / Replace token: you send the token, the bot deletes your message, checks it with Notion and saves it encrypted with the existing secret.key
 ```
 
 After:
 
 ```
-🟢 **Done**: Prompt 0004 "Add email accounts from Telegram" is merged into `dev`. Tests pass.
+Prompt 0007 "Settings hub and Notion screen" is merged into `dev`. Tests pass.
 
-🔴 **Action needed (1/2)**: Merge `dev` into `main` and deploy?
+**Changes**
+1. Main keyboard: eight buttons become six, grouped by purpose: **Monitors**, **Digest**, **Calendar**, **Notion**,
+   **Settings**, **Help**.
+2. **Settings** becomes a hub: **AI instructions** (the former General screen) and **Connections** (Email, Classroom,
+   Calendar, Notion), each with its status, such as "2 accounts" or "not connected".
+3. New Notion screen under **Connections**: status, **Connect / Replace token** (the token is checked with Notion and
+   stored encrypted with `secret.key`), **Default page**, **Disconnect**. Changes apply without a restart.
+4. Every screen edits its message in place and has a **Back** button. Old keyboards keep working.
+
+🔴 **Action needed**: Merge `dev` into `main` and deploy?
 Reply **yes** and I'll merge. Then push:
 ! git push origin main dev
 
-🔴 **Action needed (2/2, after the deploy)**: Add the extra email accounts in the bot
-Send /start, then tap 📧 **Accounts** → ➕ **Add account**:
-1. Send the Gmail address.
-2. Send its app password. The bot deletes your message, checks the login and confirms with ✅.
-3. Set up the monitor: choose the folder (or **Skip** for Inbox), the interval, then ✅ **Create**.
-Repeat for each extra account.
-
-🟡 **Important**: Back up the encryption key
-Adding the first account creates `/opt/telebot/data/secret.key` on the server. Back it up together with the database:
-without it, saved passwords can't be decrypted.
-
-⚪ **Info**: Your `main` account from `.env` stays as it is.
+🟡 **Important**: Settings saved in the bot override `NOTION_TOKEN` and `NOTION_DEFAULT_PARENT` from `.env`. Until
+something is saved, the `.env` values are used as before.
 ```
 
-(In a real message the push command sits in its own code block inside the 🔴 block.)
+(In a real message the push command sits in its own code block.)
 
 ## Related
 
 - The [protocol](../protocol/SKILL.md) skill (skills/protocol) holds the rules behind what these messages report.
 - [/trio:start](../start/SKILL.md), [/trio:status](../status/SKILL.md), [/trio:version](../version/SKILL.md),
-  [/trio:init](../init/SKILL.md) and [/trio:delete](../delete/SKILL.md) each give an output template in this format.
+  [/trio:init](../init/SKILL.md) and [/trio:delete](../delete/SKILL.md) each give an output template in this style.

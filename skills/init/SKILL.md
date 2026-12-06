@@ -96,10 +96,10 @@ the same command with `python3`.
 
 ## Output format
 
-Use the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). Leave out any block with nothing in it.
+Use the Trio message style (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). Leave out any part with nothing in it.
 
 ```text
-🟢 **Done**: Trio is set up on `dev`: `.agents/` committed, 4 worktrees created<, pushed to <remote>>.
+Trio is set up on `dev`: `.agents/` is committed and 4 worktrees are created<, pushed to <remote>>.
 
 🔴 **Action needed (1/2)**: Switch the root checkout to `dev`   (only if it is still on main)
 ! git switch dev
@@ -111,7 +111,8 @@ claude --permission-mode bypassPermissions
 🟡 **Important**: Build-tool scan found <n> issue(s)
 1. <finding>: <one-line fix>
 
-⚪ **Info**: Optional VS Code settings and recommended GitHub settings: <short pointers>
+**Notes**
+Optional VS Code settings and recommended GitHub settings: <short pointers>
 ```
 
 ## Troubleshooting

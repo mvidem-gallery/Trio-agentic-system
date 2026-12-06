@@ -42,10 +42,10 @@ main  ← you only (a PR, or a local merge on your yes)
 
 ## Messages
 
-Trio writes to you in labelled blocks so a result, a question and a warning never blur into one paragraph:
-🟢 **Done**, 🔴 **Action needed**, 🟡 **Important**, ⚪ **Info**, ⛔ **Blocked**. The marker only labels the block; the
-text stays plain. The format works in the Claude Code terminal and in chat apps such as Telegram. See
-[skills/messages/SKILL.md](skills/messages/SKILL.md) for the rules and a before/after example.
+Trio writes to you in a concise, professional style: the outcome first, then plain bold sections. Icons appear only
+on items you must not miss: 🔴 **Action needed**, 🟡 **Important**, ⛔ **Blocked**. The format works in the Claude Code
+terminal and in chat apps such as Telegram. See [skills/messages/SKILL.md](skills/messages/SKILL.md) for the rules and
+a before/after example.
 
 ## Requirements (Windows first)
 

@@ -42,21 +42,22 @@ No arguments; anything in `$ARGUMENTS` is ignored.
 
 ## Output format
 
-Use the Trio message format (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). The compatibility verdict comes first,
+Use the Trio message style (`${CLAUDE_PLUGIN_ROOT}/skills/messages/SKILL.md`). The compatibility verdict comes first,
 then the facts, then the changelog.
 
 ```text
-🟢 **Done**: Trio <plugin version> fits this project (schema <n>)
+Trio <plugin version> fits this project (schema <n>).
    or
-🔴 **Action needed**: Migration due: <from> → <to>, <description>. `/trio:start` shows the plan and asks first
+🔴 **Action needed**: Migration due: <from> → <to>, <description>. `/trio:start` shows the plan and asks first.
    or
-⛔ **Blocked**: Trio <plugin version> is older than this project needs (<required>). Update it with `/plugin`
+⛔ **Blocked**: Trio <plugin version> is older than this project needs (<required>). Update it with `/plugin`.
    or
-⚪ **Info**: Trio <plugin version> is installed. This folder is not a Trio project yet (`/trio:init`)
+Trio <plugin version> is installed. This folder is not a Trio project yet; `/trio:init` sets it up.
 
-⚪ **Info**: Plugin <version>, supports `.agents/` schema <n>. Project schema <n>, needs plugin ≥ <min or any>
+**Versions**
+Plugin <version>, supports `.agents/` schema <n>. Project schema <n>, needs plugin ≥ <min or any>.
 
-⚪ **Info**: What's new in <changelog heading>:
+**What's new in <changelog heading>**
 1. <first change, one line>
 2. ...
 ```
