@@ -89,7 +89,10 @@ not prompts and get no branch.
    dispatch architect-ops for E2E if the prompt had a big change; make sure every role's tests pass; set the prompt
    record to `Status: done` with a short `## Summary`; commit and land your records.
 6. **Merge into dev.** `python <scripts>/merge.py close-prompt`: one `--no-ff` merge commit whose subject is the
-   record's title (`Add login form validation`) and whose body is its `## Summary`.
+   record's title (`Add login form validation`) and whose body is its `## Summary`. Before merging it groups the
+   prompt branch's step commits into a few: the plan and records, then one per part of the project that changed
+   (server side, user interface, build and deployment), each listing the steps it gathers. With the merge that is
+   about 3 to 6 commits per prompt. The final content is unchanged (`git.prompt_commits: all` keeps every step).
    A conflict it cannot resolve becomes a human question.
 7. **Offer the release.** Never merge into `main` on your own. Tell the human how far `dev` is ahead of `main` and which
    prompts it holds (`python <scripts>/merge.py release-info`). The result is the opening sentence, the release question its
@@ -160,7 +163,8 @@ merges apart from the human's commits by where they are, not by who made them.
 - Workers' worktrees belong to them: read there, but do not commit, reset or switch branches in them.
 - Prefer `merge.py` for the normal flow (`open-prompt`, `land`, `close-prompt`): it runs the gates (ownership,
   classify-check, review pinning, cap, tests). When you merge or commit directly you bypass those gates, so check the
-  same things yourself, and keep one `--no-ff` merge commit per prompt on `dev`, its subject the prompt record's title.
+  same things yourself, and keep one `--no-ff` merge commit per prompt on `dev`, its subject the prompt record's title,
+  over a few grouped commits (as `close-prompt` makes them), never dozens of step commits.
   Name any branch you create the protocol §2 way (`fix/<what-changes>`), never with prompt numbers or Trio terms.
 - During a merge, rebase, cherry-pick or revert you may edit the conflicted files (only those, only until it is
   finished), even if another role owns them. Human-owned files are never editable. If a conflict is about product

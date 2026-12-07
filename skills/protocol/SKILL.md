@@ -55,7 +55,9 @@ main  ← human only (PR or local merge on the human's yes)
   branch, worktree, push). Nobody but the human touches `main`, and nobody force-pushes.
 - Commit messages: one short imperative sentence saying what the commit changes, capitalized, no trailing period:
   `Add login form validation`, `Record the orders API change`. No type prefixes, prompt numbers, entry ids
-  (`be-0042`), role names or other Trio terms. Every completed step ends with a commit.
+  (`be-0042`), role names or other Trio terms. Every completed step ends with a commit. Commit freely: when the
+  prompt closes, `merge.py close-prompt` groups the steps into a few commits (one per part of the project) before
+  the merge into `dev`, so step commits never reach the shared history one by one.
 - Identity: commits use the human's own git identity from their git config, nothing else. Never pass `--author`,
   `-c user.*`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`, never run `git config user.*`, never sign off (`-s`), and never
   add trailers or attribution lines (co-author, sign-off, "generated with") to a message. `merge.py land` refuses a

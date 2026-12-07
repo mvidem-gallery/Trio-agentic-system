@@ -41,7 +41,7 @@ def default_config(main="main", dev="dev", remote="none", visibility=None) -> di
     cfg = {
         "schema_version": T.SCHEMA_VERSION,
         "plugin_min_version": T.plugin_version(),
-        "git": {"main_branch": main, "dev_branch": dev, "prompt_merge": "no-ff", "remote": remote, "autocrlf": "false"},
+        "git": {"main_branch": main, "dev_branch": dev, "prompt_merge": "no-ff", "prompt_commits": "grouped", "remote": remote, "autocrlf": "false"},
         "models": {"architect": "opus", "backend": "sonnet", "frontend": "sonnet", "architect-ops": "sonnet"},
         "worktrees": {"root": ".agents/wt", "names": dict(T.DEFAULT_WT_NAMES)},
         "ownership": copy.deepcopy(BASE_OWNERSHIP),
@@ -59,6 +59,8 @@ COMMENTS = {
     "security": "# private: personal use, no extra rules. public: published on public GitHub; Trio refuses commits\n"
                 "# and merges that add secrets or personal data. Allow a false positive in .agents/security/allowlist.txt.\n",
     "git": "# main: release branch (only the human merges into it). dev: every Trio change lands here first.\n"
+           "# prompt_commits: grouped = each finished prompt reaches dev as a few commits (plan, then one per part of\n"
+           "# the project), then the merge; all = keep every step's commit.\n"
            "# remote: none = local-only (D8). Set e.g. origin to enable pushes, PR offers and CI.\n",
     "models": "# Overrides the agent frontmatter defaults.\n",
     "worktrees": "# One worktree per role, inside .agents/ (D6). Short names keep Windows paths short.\n",

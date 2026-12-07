@@ -419,6 +419,13 @@ class FlowTests(unittest.TestCase):
         subj = git(root, "log", "-1", "--format=%s", "dev")
         self.assertEqual(subj, "Add orders API")
         self.assertEqual(len(git(root, "log", "-1", "--format=%P", "dev").split()), 2)  # a real merge commit
+        # the prompt's many steps reach dev as a few grouped commits: the plan, then the server side
+        self.assertIn("grouped", r.stdout)
+        grouped = git(root, "log", "--reverse", "--format=%s", "dev^1..dev^2").splitlines()
+        self.assertEqual(grouped, ["Plan the change to add orders API", "Add orders API: server side"])
+        body = git(root, "log", "-1", "--format=%b", "dev^2")
+        self.assertIn("- Add orders list endpoint", body)
+        self.assertIn("- Add Flask to the server dependencies", body)
         self.assertTrue((root / "server/orders.py").exists())  # root on dev advanced cleanly
         self.assertEqual(T.current_branch(arch), T.IDLE_RECORDS)
         self.assertIn("Merge dev into main?", r.stdout)
@@ -591,6 +598,78 @@ class FlowTests(unittest.TestCase):
         self.assertIsNotNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "config.py"}" apply', str(root)))
         self.assertIsNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "merge.py"}" close-prompt', str(root)))
         self.assertIsNone(guard_shell.check(a, cfg, "git -C .agents/wt/arch log -3", str(root)))
+
+
+class GroupedCommitTests(unittest.TestCase):
+    """close-prompt rewrites a prompt branch as one commit per part of the project, with the same final tree."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="trio-group-"))
+        self.root = self.tmp / "proj"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "dev")
+        git(self.root, "config", "user.name", "Human")
+        git(self.root, "config", "user.email", "human@example.com")
+        (self.root / "README.md").write_text("hello\n")
+        (self.root / "old.txt").write_text("old\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "init")
+        (self.root / ".agents/runtime").mkdir(parents=True)
+        self.cfg = {"git": {"dev_branch": "dev"}, "ownership": {
+            "architect": [".agents/architect/**"], "backend": [".agents/backend/**", "server/**"],
+            "frontend": [".agents/frontend/**", "web/**"], "architect-ops": [".agents/ops/**", "deploy/**"]}}
+        git(self.root, "switch", "-q", "-c", "feat/shop")
+        steps = [("server/a.py", "Add the cart model"), (".agents/architect/plan.md", "Plan the shop"),
+                 ("web/cart.js", "Add the cart page"), ("server/b.py", "Add the checkout endpoint"),
+                 ("web/cart.css", "Style the cart page"), ("deploy/app.yml", "Deploy the shop"),
+                 (".agents/backend/changes.yaml", "Record the checkout change")]
+        for path, msg in steps:
+            f = self.root / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(msg + "\n")
+            git(self.root, "add", ".")
+            git(self.root, "commit", "-q", "-m", msg)
+        git(self.root, "rm", "-q", "old.txt")
+        git(self.root, "commit", "-q", "-m", "Remove the old notes")
+        self.tip_tree = git(self.root, "rev-parse", "feat/shop^{tree}")
+        git(self.root, "switch", "-q", "--detach")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_groups_by_part_of_project(self):
+        n = M.group_commits(self.root, self.cfg, "feat/shop", "dev", "Add a shop")
+        self.assertEqual(n, 5)
+        self.assertEqual(git(self.root, "rev-parse", "feat/shop^{tree}"), self.tip_tree)
+        subj = git(self.root, "log", "--reverse", "--format=%s", "dev..feat/shop").splitlines()
+        self.assertEqual(subj, ["Plan the change to add a shop", "Add a shop: server side",
+                                "Add a shop: user interface", "Deploy the shop", "Remove the old notes"])
+        self.assertTrue(3 <= len(subj) + 1 <= 6)  # with the merge commit
+        self.assertIn("- Add the checkout endpoint", git(self.root, "log", "-1", "--format=%b", "dev..feat/shop^^^"))
+        idents = set(git(self.root, "log", "--format=%an <%ae>|%cn <%ce>", "dev..feat/shop").splitlines())
+        self.assertEqual(idents, {"Human <human@example.com>|Human <human@example.com>"})
+        self.assertEqual(git(self.root, "log", "--format=%(trailers)", "dev..feat/shop").strip(), "")
+        # grouping again changes nothing
+        self.assertEqual(M.group_commits(self.root, self.cfg, "feat/shop", "dev", "Add a shop"), 0)
+
+    def test_checked_out_branch_is_left_alone(self):
+        git(self.root, "switch", "-q", "feat/shop")
+        tip = git(self.root, "rev-parse", "feat/shop")
+        self.assertEqual(M.group_commits(self.root, self.cfg, "feat/shop", "dev", "Add a shop"), 0)
+        self.assertEqual(git(self.root, "rev-parse", "feat/shop"), tip)
+
+    def test_commit_mode(self):
+        self.assertEqual(M.commit_mode({"git": {}}), "grouped")
+        self.assertEqual(M.commit_mode({"git": {"prompt_commits": "all"}}), "all")
+        self.assertEqual(M.commit_mode({"git": {"prompt_commits": "bogus"}}), "grouped")
+
+    def test_group_message(self):
+        self.assertEqual(M.group_message("backend", "Add login", ["Add the login endpoint"]),
+                         "Add the login endpoint")
+        self.assertEqual(M.group_message("architect", "API keys page", []), "Plan the change to API keys page")
+        many = M.group_message("frontend", "Add login", [f"Step {i}" for i in range(30)])
+        self.assertEqual(many.splitlines()[0], "Add login: user interface")
+        self.assertIn("and 11 more steps", many)
 
 
 class BranchNameTests(unittest.TestCase):

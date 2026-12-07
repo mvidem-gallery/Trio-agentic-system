@@ -20,6 +20,7 @@
         "dev_branch": { "type": "string", "minLength": 1 },
         "prompt_prefix": { "type": "string", "pattern": "/$" },
         "work_prefix": { "type": "string", "pattern": "/$" },
+        "prompt_commits": {"type": "string", "enum": ["grouped", "all"]},
         "prompt_merge": { "type": "string", "enum": ["no-ff"] },
         "remote": { "type": ["string", "null"] },
         "autocrlf": { "type": ["string", "boolean"] }

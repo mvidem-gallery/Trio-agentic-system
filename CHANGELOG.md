@@ -1,5 +1,24 @@
 # Changelog
 
+## 4.10.0 (2026-12-07): fewer commits per prompt
+
+- A finished prompt now reaches `dev` as about 3 to 6 commits instead of every step each role committed.
+  `merge.py close-prompt` rewrites the prompt branch, after its gates and tests pass and just before the merge, as one
+  commit per part of the project that changed, in this order: the plan and records, the server side, the user
+  interface, build and deployment, then any other files. Then comes the usual `--no-ff` merge commit named after the
+  change. A part with one step keeps that step's message; otherwise the subject is "<change>: <part>" and the body
+  lists the steps it gathers. The plan commit is "Plan the change to <change>".
+- Grouping uses git plumbing (a temporary index, `commit-tree`), never touches a checkout, and only applies when the
+  final tree is identical to the prompt branch's; otherwise the branch is merged as it was. A prompt branch that is
+  checked out somewhere, or already has no more commits than parts, is left alone. The grouped commits carry the
+  human's own git identity and no trailers, like every Trio commit. An intermediate "merge dev into the prompt branch"
+  commit disappears in the grouping.
+- New setting `git.prompt_commits`: `grouped` (default, also when the key is missing) or `all` to keep every step's
+  commit. Added to the schema, the default `trio.yaml` and its comments.
+- Roles still commit after every step; the role prompts and protocol say the steps are grouped at close.
+- Tests: the end-to-end flow checks the grouped commits on `dev`; new tests cover the order and messages of groups,
+  an unchanged final tree, identity and trailers, deletions, a checked-out branch left alone, and the setting.
+
 ## 4.9.0 (2026-12-06): quieter sessions
 
 - Architect narrates the work at the level of the task: one plain sentence per step ("Opening the prompt and its

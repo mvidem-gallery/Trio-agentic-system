@@ -12,7 +12,7 @@ Your projects hold only data.
 
 ```
 main  ← you only (a PR, or a local merge on your yes)
- └ dev  ← one --no-ff merge commit per finished prompt
+ └ dev  ← per finished prompt: a few grouped commits and one --no-ff merge commit
     └ feat/login-form  ← one branch per development prompt; prompts run one at a time from a queue
        └ feat/login-api  ← each role's part, in its own worktree under .agents/wt/
 ```
@@ -25,7 +25,12 @@ main  ← you only (a PR, or a local merge on your yes)
   and runs the role's tests.
 - Branches and commits read like a developer's: `feat/login-form`, "Add login form validation". Prompt numbers and
   role names stay inside `.agents/`; Trio tracks which branch belongs to which prompt and role in git config.
-- A finished prompt merges into `dev` as one merge commit named after the change. Architect then offers the release: in local-only projects it
+- A finished prompt merges into `dev` as one merge commit named after the change, over a few grouped commits instead
+  of every step the roles committed: the plan, then one commit per part of the project that changed (server side,
+  user interface, build and deployment), each listing the steps it gathers. That is about 3 to 6 commits per prompt,
+  so your GitHub history stays readable. The content is exactly what the prompt branch held. To keep every step's
+  commit instead, set `git.prompt_commits: all` in `.agents/trio.yaml`.
+- Architect then offers the release: in local-only projects it
   asks "Merge `dev` into `main`?" and merges on your yes; with a GitHub remote it offers to open the `dev` → `main` PR.
   Merging into `main` is always your decision.
 - Hotfixes you commit on `main` are merged into `dev` automatically at the next `/trio:start`.

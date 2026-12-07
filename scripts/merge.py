@@ -13,6 +13,7 @@ Commands
                               (runs from the worktree; role from TRIO_ROLE or --role)
   close-prompt                merge the finished prompt branch into dev with one --no-ff merge commit named
                               after the change (the prompt record's title, e.g. "Add login form validation")
+                              over a few grouped commits (plan, then one per part of the project; git.prompt_commits)
   sync-main                   merge main into dev when main has commits dev lacks
   release-info                how far dev is ahead of main, and the release commands
   release --yes               local-only projects: merge dev into main (only after the human's explicit yes)
@@ -460,6 +461,95 @@ def cmd_commit_records(root, cfg, a):
     print(f"[trio] committed Architect records on {br}: {T.git_out(arch, 'rev-parse', '--short', 'HEAD')}")
 
 
+# ------------------------------------------------------------------ grouped commits
+# A finished prompt reaches dev as a handful of commits, not every step every role made: one commit per part of
+# the project that changed (plan and records, server side, user interface, build and deployment), then the merge.
+GROUP_ORDER = ("architect", "backend", "frontend", "architect-ops", None)
+GROUP_LABEL = {"backend": "server side", "frontend": "user interface", "architect-ops": "build and deployment",
+               None: "shared files"}
+MAX_BODY_LINES = 20
+
+
+def commit_mode(cfg) -> str:
+    """git.prompt_commits: 'grouped' (default: a few commits per prompt) or 'all' (keep every step's commit)."""
+    m = str((cfg.get("git") or {}).get("prompt_commits") or "grouped").lower()
+    return m if m in ("grouped", "all") else "grouped"
+
+
+def _lower_first(t: str) -> str:
+    return t[:1].lower() + t[1:] if t[1:2].islower() or len(t) < 2 else t
+
+
+def group_message(group, title: str, subjects: list[str]) -> str:
+    """Subject (and body listing the steps it gathers) for one grouped commit. No Trio terms or role names."""
+    steps = list(dict.fromkeys(s for s in subjects if s))
+    if group == "architect":
+        subject = "Plan the change to " + _lower_first(title)
+    elif len(steps) == 1:
+        return steps[0]
+    else:
+        subject = f"{title}: {GROUP_LABEL[group]}"
+    if len(steps) > MAX_BODY_LINES:
+        steps = steps[:MAX_BODY_LINES - 1] + [f"and {len(steps) - MAX_BODY_LINES + 1} more steps"]
+    return subject + ("\n\n" + "\n".join("- " + s for s in steps) if steps else "")
+
+
+def group_commits(root, cfg, prompt: str, base: str, title: str) -> int:
+    """Rewrite base..prompt as one commit per group of files (by owner), in GROUP_ORDER, with the same final tree.
+    Returns the number of commits now on the prompt branch, or 0 when it was left as it was."""
+    old = T.rev(root, prompt)
+    if T.checked_out_at(root, prompt) or T.git(root, "merge-base", "--is-ancestor", base, old,
+                                                check=False).returncode != 0:
+        return 0
+    files = [f for f in T.git_out(root, "diff", "--no-renames", "--name-only", "-z", base, old).split("\0") if f]
+    if not files:
+        return 0
+    groups: dict = {}
+    for f in files:
+        groups.setdefault(T.owner_of(cfg, f) if T.owner_of(cfg, f) in GROUP_ORDER else None, []).append(f)
+    # which step's subject belongs to which group: by the owner of the first file the step changed
+    subjects: dict = {}
+    for line in T.git_out(root, "log", "--reverse", "--no-merges", "--format=%H%x09%s", f"{base}..{old}").splitlines():
+        sha, _, subj = line.partition("\t")
+        changed = T.git_out(root, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", sha).splitlines()
+        if changed:
+            o = T.owner_of(cfg, changed[0])
+            subjects.setdefault(o if o in GROUP_ORDER else None, []).append(subj.strip())
+    order = [g for g in GROUP_ORDER if g in groups]
+    commits = int(T.git_out(root, "rev-list", "--count", f"{base}..{old}"))
+    if commits <= len(order):
+        return 0  # already as few commits as grouping would make
+    tip = {}
+    for entry in T.git_out(root, "ls-tree", "-r", "-z", "--full-tree", old).split("\0"):
+        if entry:
+            meta, _, path = entry.partition("\t")
+            mode, _, sha = meta.split(" ")
+            tip[path] = (mode, sha)
+    index = T.runtime_dir(root) / f"group-{uuid.uuid4().hex[:8]}.index"
+    env = {"GIT_INDEX_FILE": str(index)}
+    try:
+        T.git(root, "read-tree", base, env=env)
+        parent = T.rev(root, base)
+        for g in order:
+            info = "".join((f"{tip[f][0]} {tip[f][1]}\t{f}\0" if f in tip else f"0 {'0' * 40}\t{f}\0")
+                           for f in groups[g])
+            T.git(root, "update-index", "-z", "--index-info", env=env, input=info)
+            tree = T.git_out(root, "write-tree", env=env)
+            msg = group_message(g, title, subjects.get(g, []))
+            if T.message_problem(root, msg):
+                return 0
+            parent = T.git_out(root, "commit-tree", tree, "-p", parent, "-m", msg)
+        if T.git_out(root, "rev-parse", f"{parent}^{{tree}}") != T.git_out(root, "rev-parse", f"{old}^{{tree}}"):
+            return 0  # never change what the prompt delivers
+        T.git(root, "update-ref", f"refs/heads/{prompt}", parent, old)
+    finally:
+        try:
+            index.unlink()
+        except OSError:
+            pass
+    return len(order)
+
+
 def cmd_close_prompt(root, cfg, a):
     prompt = T.open_prompt(root, cfg)
     if not prompt:
@@ -502,6 +592,11 @@ def cmd_close_prompt(root, cfg, a):
                         run_tests(tmp, cmd, f"{r} tests on {prompt}")
             finally:
                 drop_worktree(root, tmp)
+        if commit_mode(cfg) == "grouped":
+            before = int(T.git_out(root, "rev-list", "--count", f"{dev}..{prompt}"))
+            n = group_commits(root, cfg, prompt, dev, title)
+            if n:
+                print(f"[trio] grouped {before} commits on {prompt} into {n}")
         summary = recs[0]["summary"]
         new = merge_into(root, cfg, dev, prompt, title, body=summary)
         push(root, cfg, dev)
