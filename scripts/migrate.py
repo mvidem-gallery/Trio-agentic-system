@@ -2,7 +2,9 @@
 
     python migrate.py --check        # exit 0: up to date, 3: migration needed, 4: plugin too old
     python migrate.py --plan         # show what would change
-    python migrate.py --apply        # apply (only after the human has seen --plan)
+    python migrate.py --apply        # apply and commit the new trio.yaml on dev (as the human)
+
+/trio:start applies migrations on its own and lists them in its report.
 
 Each migration upgrades schema_version N -> N+1. Version 1 is the first layout,
 so there is nothing to migrate yet; the framework is here so that future
@@ -45,12 +47,16 @@ def apply(root):
     code, _ = status(root)
     if code != 3:
         return code
-    f = T.agents_dir(root) / "trio.yaml"
-    text = f.read_text("utf-8")
+    import config as C
+    dev = T.load_config(root)["git"]["dev_branch"]
+    text = T.show_file(root, dev, ".agents/trio.yaml")
+    if text is None:
+        text = (T.agents_dir(root) / "trio.yaml").read_text("utf-8")
     cfg = T.yaml_load(text)
-    for v in range(int(cfg.get("schema_version", 1)), T.SCHEMA_VERSION):
+    start = int(cfg.get("schema_version", 1))
+    for v in range(start, T.SCHEMA_VERSION):
         text = MIGRATIONS[v][1](root, text)
-    T.write_text(f, text)
+    C.commit_config_on_dev(root, text, f"Upgrade the Trio settings to schema {T.SCHEMA_VERSION}")
     return 0
 
 

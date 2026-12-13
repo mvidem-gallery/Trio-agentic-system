@@ -1,11 +1,17 @@
-"""trio.yaml rendering and the human-gated way to change it.
+"""trio.yaml rendering and the ways to change it.
 
-No role can edit .agents/trio.yaml (spec §2.5). Architect proposes a change:
+No role edits .agents/trio.yaml with a file tool (spec §2.5). Architect updates the settings it is in charge of
+(ownership of the roles, paths, commands, limits, models, dispatch, git.prompt_commits) in one call:
+    python config.py update --json <file-with-changes> [--message "<commit subject>"]
+which validates the change, writes .agents/trio.yaml, commits it on dev as the human, prints the diff and deletes
+the JSON file when it is a scratch file under .agents/runtime/. Workers cannot run it.
+
+Everything else stays the human's: security (visibility), schema_version, plugin_min_version, the branch names,
+git.remote, git.release, worktrees and ownership.human. A change to those is not applied; Architect proposes it:
     python config.py propose --json <file-with-changes>      (writes .agents/runtime/trio.yaml.proposed)
     python config.py diff
 and the human applies it in their own shell, or in Claude Code with a leading `!`:
     python config.py apply
-which validates it, writes .agents/trio.yaml and commits it on dev as the human.
 
 The JSON file is merged into the current config; lists replace lists. Example:
     {"ownership": {"backend": [".agents/backend/**", ".agents/contracts/**", "server/**"]},
@@ -32,16 +38,21 @@ BASE_OWNERSHIP = {
     "architect-ops": [".agents/ops/**"],
 }
 
-HEADER = """# Trio configuration. Writer: the human ONLY. No role can edit this file.
-# Change it by hand, or apply an Architect proposal with:  python <trio>/scripts/config.py apply
+HEADER = """# Trio configuration. Architect keeps ownership, paths, commands, limits, models, dispatch and
+# git.prompt_commits up to date itself (config.py update, committed on dev). The other settings are yours:
+# change them by hand, or apply an Architect proposal with:  python <trio>/scripts/config.py apply
 """
+
+# What Architect may change with `config.py update`; everything else is human-only.
+ARCHITECT_KEYS = ("ownership", "paths", "commands", "limits", "models", "dispatch")
+ARCHITECT_GIT_KEYS = ("prompt_commits",)
 
 
 def default_config(main="main", dev="dev", remote="none", visibility=None) -> dict:
     cfg = {
         "schema_version": T.SCHEMA_VERSION,
         "plugin_min_version": T.plugin_version(),
-        "git": {"main_branch": main, "dev_branch": dev, "prompt_merge": "no-ff", "prompt_commits": "grouped", "remote": remote, "autocrlf": "false"},
+        "git": {"main_branch": main, "dev_branch": dev, "prompt_merge": "no-ff", "prompt_commits": "grouped", "release": "ask", "remote": remote, "autocrlf": "false"},
         "models": {"architect": "opus", "backend": "sonnet", "frontend": "sonnet", "architect-ops": "sonnet"},
         "worktrees": {"root": ".agents/wt", "names": dict(T.DEFAULT_WT_NAMES)},
         "ownership": copy.deepcopy(BASE_OWNERSHIP),
@@ -61,6 +72,8 @@ COMMENTS = {
     "git": "# main: release branch (only the human merges into it). dev: every Trio change lands here first.\n"
            "# prompt_commits: grouped = each finished prompt reaches dev as a few commits (plan, then one per part of\n"
            "# the project), then the merge; all = keep every step's commit.\n"
+           "# release: ask = Trio asks \"Merge dev into main?\" after each prompt; auto = local-only projects merge dev\n"
+           "# into main on their own after each prompt has passed its tests and the secret scan. Only you change this.\n"
            "# remote: none = local-only (D8). Set e.g. origin to enable pushes, PR offers and CI.\n",
     "models": "# Overrides the agent frontmatter defaults.\n",
     "worktrees": "# One worktree per role, inside .agents/ (D6). Short names keep Windows paths short.\n",
@@ -109,6 +122,64 @@ def check(cfg: dict) -> list[str]:
             if T.owner_of({"ownership": {"human": own.get("human")}}, g.replace("**", "x").replace("*", "x")) == "human":
                 errs.append(f"{role} may not own a human path ({g})")
     return errs
+
+
+def human_only_changes(cur: dict, new: dict) -> list[str]:
+    """The settings that differ between cur and new and that only the human may change."""
+    out = []
+    for k in sorted(set(cur) | set(new), key=str):
+        a, b = cur.get(k), new.get(k)
+        if k == "git":
+            a, b = a or {}, b or {}
+            for g in sorted(set(a) | set(b), key=str):
+                if g not in ARCHITECT_GIT_KEYS and a.get(g) != b.get(g):
+                    out.append(f"git.{g}")
+        elif k == "ownership":
+            if (a or {}).get("human") != (b or {}).get("human"):
+                out.append("ownership.human")
+        elif k not in ARCHITECT_KEYS and a != b:
+            out.append(k)
+    return out
+
+
+def update(root, json_file: str, message: str) -> int:
+    """Architect's own settings change: validate, commit on dev as the human, print the diff."""
+    import os
+    if os.environ.get("TRIO_ROLE") in T.WORKERS:
+        print("workers do not change trio.yaml; ask Architect", file=sys.stderr)
+        return 2
+    dev = T.load_config(root)["git"]["dev_branch"]
+    if T.current_branch(root) == dev and T.git_out(root, "status", "--porcelain", "--", ".agents/trio.yaml"):
+        print("the human has uncommitted edits in .agents/trio.yaml; ask them to commit or discard them first",
+              file=sys.stderr)
+        return 1
+    cur_text = T.show_file(root, dev, ".agents/trio.yaml")
+    if cur_text is None:
+        print(f"no .agents/trio.yaml on {dev}", file=sys.stderr)
+        return 1
+    src = Path(json_file)
+    extra = json.loads(src.read_text("utf-8"))
+    cur = T.yaml_load(cur_text) or {}
+    new = deep_merge(cur, extra)
+    locked = human_only_changes(cur, new)
+    if locked:
+        print("not applied: only the human changes " + ", ".join(locked) + ".\n"
+              "Propose it with `config.py propose --json <file>` and ask the human to apply it.", file=sys.stderr)
+        return 3
+    errs = check(T.with_defaults(copy.deepcopy(new)))
+    if errs:
+        print("update rejected:\n- " + "\n- ".join(errs), file=sys.stderr)
+        return 1
+    text = render(new)
+    if T.yaml_load(text) == cur:
+        print("trio.yaml already has these settings; nothing to change.")
+    else:
+        commit_config_on_dev(root, text, message)
+        print("".join(difflib.unified_diff(cur_text.splitlines(True), text.splitlines(True), "trio.yaml", "updated")))
+        print(f"trio.yaml updated and committed on {dev}.")
+    if T.is_within(src.resolve(), T.runtime_dir(root).resolve()):
+        src.unlink(missing_ok=True)
+    return 0
 
 
 def proposed_path(root) -> Path:
@@ -172,6 +243,9 @@ def main():
     p = sp.add_parser("apply")
     p.add_argument("--message", default="Update Trio settings (.agents/trio.yaml)")
     sp.add_parser("validate")
+    p = sp.add_parser("update", help="Architect: change its own settings and commit them on dev")
+    p.add_argument("--json", required=True)
+    p.add_argument("--message", default="Update the project settings for Trio")
     p = sp.add_parser("visibility", help="human only: set the project to private or public and commit it on dev")
     p.add_argument("value", choices=["private", "public"])
     a = ap.parse_args()
@@ -186,6 +260,8 @@ def main():
         errs = check(T.with_defaults(cur))
         print("\n".join(errs) or "trio.yaml is valid")
         return 1 if errs else 0
+    if a.cmd == "update":
+        return update(root, a.json, a.message)
     if a.cmd == "propose":
         extra = json.loads(Path(a.json).read_text("utf-8"))
         new = deep_merge(cur, extra)

@@ -17,6 +17,8 @@ Scripts live in the plugin's `scripts/` folder (the path is given at session sta
 `.agents/trio.yaml` → `ownership` decides who may write each path (first matching glob wins). Hooks block
 writes to paths you do not own, writes outside your worktree, and human-owned paths
 (`.agents/trio.yaml`, `.agents/security/**`, `.agents/ci/**`, `.github/workflows/trio.yml`).
+Architect keeps `trio.yaml`'s ownership globs, paths, commands, limits, models and dispatch settings up to date with
+`config.py update`, which commits the change on `dev`; workers ask Architect for such a change (§9).
 
 | Role | Writes |
 | :-- | :-- |
@@ -24,7 +26,7 @@ writes to paths you do not own, writes outside your worktree, and human-owned pa
 | Backend | `.agents/backend/**`, `.agents/contracts/**`, its product paths (server, API client until phase 3) |
 | Frontend | `.agents/frontend/**`, its product paths (web, consumer contract tests) |
 | architect-ops | `.agents/ops/**`, infra, `.github/**` except the Trio stub, `.env.example`, E2E |
-| Human | `trio.yaml`, `security/`, `ci/`, direct hotfixes on `main` |
+| Human | `trio.yaml` (by hand), `security/`, `ci/`, direct hotfixes on `main` |
 
 - Never edit another role's file. Log a **correction request** in your own `corrections.md` instead (§8).
 - Ambiguous ownership: the role whose code would change more asks Architect for a ruling (question draft).
@@ -35,7 +37,7 @@ writes to paths you do not own, writes outside your worktree, and human-owned pa
 ## 2. Branches
 
 ```
-main  ← human only (PR or local merge on the human's yes)
+main  ← human only (PR or local merge on the human's yes; git.release: auto merges after each prompt)
  └ dev  ← one --no-ff merge per finished prompt (Architect)
     └ prompt branch, e.g. feat/login-form  ← workers land through merge.py land; Architect may also merge directly
        └ role branch, e.g. feat/login-api   ← that role only, in its own worktree

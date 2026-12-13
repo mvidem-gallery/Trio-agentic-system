@@ -29,13 +29,13 @@ No arguments; anything in `$ARGUMENTS` is ignored.
 2. If it exits non-zero, show the output exactly as printed and stop.
 3. Read the `Compatibility:` token and reply in the format below. Take every version number from the output; never
    guess one or fill one in from memory, because the point of this command is to say what is really installed.
-4. Do not act on what you find. Migrations go through `/trio:start`, which shows the plan and asks first; plugin
+4. Do not act on what you find. Migrations go through `/trio:start`, which applies them itself; plugin
    updates are the human's to run.
 
 | Token | Meaning | What to tell the human |
 |---|---|---|
 | `OK` | The plugin can run this project as it is | Nothing to do |
-| `MIGRATION_NEEDED` | `.agents/` uses an older schema than this plugin | `/trio:start` will show the migration plan and ask before applying it |
+| `MIGRATION_NEEDED` | `.agents/` uses an older schema than this plugin | `/trio:start` upgrades it on its own and commits the change on `dev` |
 | `PLUGIN_TOO_OLD` | The project was set up by, or needs, a newer plugin | Update Trio with `/plugin`, then run `/trio:version` again |
 | `NOT_A_PROJECT` | No `.agents/` above this folder | Show the plugin version only; `/trio:init` sets the project up |
 | `CONFIG_ERROR` | `.agents/trio.yaml` could not be read | Quote the error line; `/trio:init --repair` or fixing the file by hand |

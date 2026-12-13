@@ -2,7 +2,7 @@
 
 Read-only. Prints one fact per line, then a `Compatibility:` line with one token:
   OK                  the plugin can run this project as it is
-  MIGRATION_NEEDED    .agents/ uses an older schema; /trio:start offers the migration
+  MIGRATION_NEEDED    .agents/ uses an older schema; /trio:start applies the migration itself
   PLUGIN_TOO_OLD      the plugin is older than the project needs; update the plugin
   NOT_A_PROJECT       no .agents/ above the current folder
   CONFIG_ERROR        .agents/trio.yaml could not be read

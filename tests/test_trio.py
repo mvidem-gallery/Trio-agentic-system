@@ -985,6 +985,158 @@ class PublicProjectTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
+class SettingsTests(unittest.TestCase):
+    """4.11.0: Architect keeps its own trio.yaml settings up to date; the human's stay the human's."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="trio-set-"))
+        self.root = self.tmp / "proj"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.name", "Human")
+        git(self.root, "config", "user.email", "human@example.com")
+        (self.root / "README.md").write_text("hello\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "init")
+        r = run([PY, str(SCRIPTS / "init_project.py"), "--switch-root", "--visibility", "private"], self.root)
+        if r.returncode != 0:
+            raise AssertionError(r.stdout + r.stderr)
+
+    def tearDown(self):
+        def onerr(f, p, e):
+            os.chmod(p, 0o700)
+            f(p)
+        run(["git", "worktree", "prune"], self.root)
+        shutil.rmtree(self.tmp, onerror=onerr)
+
+    def update(self, change: dict, env=None, *extra):
+        f = T.runtime_dir(self.root) / "settings.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(change))
+        return run([PY, str(SCRIPTS / "config.py"), "update", "--json", str(f), *extra], self.root, env), f
+
+    def test_architect_updates_its_settings_on_dev(self):
+        root = self.root
+        before = git(root, "rev-parse", "dev")
+        r, f = self.update({"ownership": {"backend": [".agents/backend/**", ".agents/contracts/**", "server/**"]},
+                            "paths": {"api_client": "packages/api-client"},
+                            "commands": {"backend_test": "npm --prefix server test"}},
+                           None, "--message", "Give the server folder to Backend")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("+    - \"server/**\"", r.stdout)
+        self.assertFalse(f.exists())  # scratch file removed
+        cfg = T.load_config(root)
+        self.assertEqual(T.owner_of(cfg, "server/app.py"), "backend")
+        self.assertEqual(cfg["commands"]["backend_test"], "npm --prefix server test")
+        self.assertEqual(cfg["paths"]["api_client"], "packages/api-client")
+        self.assertEqual(git(root, "rev-parse", "dev~1"), before)
+        self.assertEqual(git(root, "log", "-1", "--format=%s|%an <%ae>|%b", "dev"),
+                         "Give the server folder to Backend|Human <human@example.com>|")
+        self.assertEqual(git(root, "status", "--porcelain"), "")
+        # the same change again commits nothing
+        r, _ = self.update({"paths": {"api_client": "packages/api-client"}})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to change", r.stdout)
+        self.assertEqual(git(root, "rev-parse", "dev~1"), before)
+
+    def test_human_settings_are_refused(self):
+        root = self.root
+        before = git(root, "rev-parse", "dev")
+        for change in ({"security": {"visibility": "public"}}, {"git": {"remote": "origin"}},
+                       {"git": {"release": "auto"}}, {"git": {"main_branch": "trunk"}},
+                       {"ownership": {"human": [".agents/trio.yaml"]}}, {"schema_version": 9},
+                       {"worktrees": {"root": "wt"}}):
+            r, _ = self.update(change)
+            self.assertEqual(r.returncode, 3, f"{change}: {r.stdout + r.stderr}")
+            self.assertIn("only the human changes", r.stderr)
+        # a role may not take a human path even through update
+        r, _ = self.update({"ownership": {"backend": [".agents/backend/**", ".agents/trio.yaml"]}})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(git(root, "rev-parse", "dev"), before)
+        # git.prompt_commits is Architect's
+        r, _ = self.update({"git": {"prompt_commits": "all"}})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(T.load_config(root)["git"]["prompt_commits"], "all")
+
+    def test_workers_cannot_update_and_human_edits_are_kept(self):
+        root = self.root
+        r, _ = self.update({"limits": {"big_lines": 400}}, {"TRIO_ROLE": "backend"})
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        cfg = T.load_config(root)
+        be = T.worktree_path(root, cfg, "backend")
+        os.environ.update({"TRIO_ROLE": "backend", "TRIO_WORKTREE": str(be), "TRIO_PROJECT_ROOT": str(root)})
+        try:
+            w = trio_role.resolve({"cwd": str(be)})
+            self.assertIsNotNone(guard_shell.check(w, cfg, f'python "{SCRIPTS / "config.py"}" update --json x.json', str(be)))
+        finally:
+            for k in ("TRIO_ROLE", "TRIO_WORKTREE", "TRIO_PROJECT_ROOT"):
+                os.environ.pop(k, None)
+        T.write_json(T.runtime_dir(root) / "session.json", {"session_id": "s-set", "started": T.now_iso()})
+        a = trio_role.resolve({"session_id": "s-set", "cwd": str(root)})
+        self.assertEqual(a.role, "architect")
+        self.assertIsNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "config.py"}" update --json x.json', str(root)))
+        self.assertIsNotNone(guard_shell.check(a, cfg, f'python "{SCRIPTS / "config.py"}" apply', str(root)))
+        # the human's uncommitted edits in trio.yaml are never overwritten
+        f = root / ".agents" / "trio.yaml"
+        f.write_text(f.read_text("utf-8") + "# my note\n", encoding="utf-8")
+        r, _ = self.update({"limits": {"big_lines": 400}})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("uncommitted edits", r.stderr)
+        self.assertTrue(f.read_text("utf-8").endswith("# my note\n"))
+
+    def test_release_auto_merges_dev_into_main_after_each_prompt(self):
+        root = self.root
+        # only the human turns it on (propose, then apply in their own shell)
+        f = T.runtime_dir(root) / "release.json"
+        f.write_text(json.dumps({"git": {"release": "auto"}}))
+        r = run([PY, str(SCRIPTS / "config.py"), "propose", "--json", str(f)], root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = run([PY, str(SCRIPTS / "config.py"), "apply", "--message", "Release dev to main after each prompt"], root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cfg = T.load_config(root)
+        self.assertEqual(M.release_mode(cfg), "auto")
+        self.assertIn("release: ask = Trio asks", C.render(C.default_config()))
+        self.assertEqual(C.default_config()["git"]["release"], "ask")
+        body = T.runtime_dir(root) / "prompt.md"
+        body.write_text("## Original prompt\nx\n\n## Plan\ny\n", "utf-8")
+        mm = lambda *a: run([PY, str(SCRIPTS / "merge.py"), *a], root)  # noqa: E731
+        self.assertEqual(mm("open-prompt", "Add orders API", "--record", str(body)).returncode, 0)
+        arch = T.worktree_path(root, cfg, "architect")
+        rec = arch / ".agents/architect/prompts/0001-add-orders-api.md"
+        rec.write_text(rec.read_text("utf-8").replace("Status: open", "Status: done"), "utf-8")
+        self.assertEqual(mm("commit-records", "-m", "Finish the orders API plan").returncode, 0)
+        r = mm("close-prompt")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("automatic release", r.stdout)
+        self.assertNotIn("Merge dev into main?", r.stdout)
+        self.assertEqual(git(root, "log", "-1", "--format=%s|%an", "main"), "Release: Add orders API|Human")
+        self.assertEqual(git(root, "rev-list", "--count", "main..dev"), "0")
+        self.assertEqual(T.current_branch(root), "dev")
+
+    def test_start_applies_migrations_itself(self):
+        import migrate
+        root = self.root
+        old_v, old_m = T.SCHEMA_VERSION, dict(migrate.MIGRATIONS)
+        T.SCHEMA_VERSION = old_v + 1
+        migrate.MIGRATIONS[old_v] = ("add a test setting",
+                                     lambda r, t: t.replace(f"schema_version: {old_v}", f"schema_version: {old_v + 1}"))
+        try:
+            self.assertEqual(migrate.status(root)[0], 3)
+            self.assertEqual(migrate.apply(root), 0)
+            self.assertEqual(migrate.status(root)[0], 0)
+            self.assertEqual(T.load_config(root)["schema_version"], old_v + 1)
+            self.assertEqual(git(root, "log", "-1", "--format=%s|%an", "dev"),
+                             f"Upgrade the Trio settings to schema {old_v + 1}|Human")
+            self.assertEqual(git(root, "status", "--porcelain"), "")
+        finally:
+            T.SCHEMA_VERSION = old_v
+            migrate.MIGRATIONS.clear()
+            migrate.MIGRATIONS.update(old_m)
+        start = (ROOT / "scripts" / "start.py").read_text("utf-8")
+        self.assertIn("SETTINGS_UPGRADED", start)
+        self.assertNotIn("MIGRATION_NEEDED", start)
+
+
 class QuietSessionTests(unittest.TestCase):
     """4.9.0: bookkeeping takes one call per step, and /trio:start points to focus view."""
 

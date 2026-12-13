@@ -16,7 +16,8 @@ Commands
                               over a few grouped commits (plan, then one per part of the project; git.prompt_commits)
   sync-main                   merge main into dev when main has commits dev lacks
   release-info                how far dev is ahead of main, and the release commands
-  release --yes               local-only projects: merge dev into main (only after the human's explicit yes)
+  release --yes               local-only projects: merge dev into main (only after the human's explicit yes;
+                              with git.release: auto, close-prompt does it on its own)
   open-pr                     GitHub remote: open or update the dev -> main pull request (after the human's yes)
   abandon-prompt --yes        delete the open prompt branch and its work branches (after the human confirms)
   revert-prompt SHA           revert one prompt's merge commit on dev
@@ -476,6 +477,13 @@ def commit_mode(cfg) -> str:
     return m if m in ("grouped", "all") else "grouped"
 
 
+def release_mode(cfg) -> str:
+    """git.release: 'ask' (default: the human says yes to every dev -> main merge) or 'auto' (local-only projects
+    merge dev into main after each prompt). Only the human sets it."""
+    m = str((cfg.get("git") or {}).get("release") or "ask").lower()
+    return m if m in ("ask", "auto") else "ask"
+
+
 def _lower_first(t: str) -> str:
     return t[:1].lower() + t[1:] if t[1:2].islower() or len(t) < 2 else t
 
@@ -612,6 +620,13 @@ def cmd_close_prompt(root, cfg, a):
         if (arch / ".git").exists():
             T.switch_idle_records(arch, root, dev, env=T.git_config_env(cfg))
     print(f"[trio] merged {prompt} into {dev} as {new[:8]} ('{title}')")
+    if release_mode(cfg) == "auto" and not T.remote_of(cfg):
+        # the tests just passed on this very tree (the --no-ff merge keeps the prompt branch's content)
+        try:
+            cmd_release(root, cfg, argparse.Namespace(yes=True, local=False, skip_tests=True, auto=True))
+            return
+        except (Refused, T.GitError, subprocess.CalledProcessError) as e:
+            print(f"[trio] automatic release stopped: {e}")
     cmd_release_info(root, cfg, a)
 
 
@@ -733,7 +748,8 @@ def cmd_release(root, cfg, a):
     title = release_title(prompts)
     with T.FileLock(T.runtime_dir(root) / "merge.lock"):
         new = merge_into(root, cfg, main_b, dev, title, body=release_body(root, cfg, prompts))
-    print(f"[trio] {title}: merged {dev} into {main_b} at {new[:8]}")
+    how = " (automatic release, git.release: auto)" if getattr(a, "auto", False) else ""
+    print(f"[trio] {title}: merged {dev} into {main_b} at {new[:8]}{how}")
     print(f"  (equivalent to: git switch {main_b} && git merge --no-ff {dev} -m \"{title}\")")
 
 

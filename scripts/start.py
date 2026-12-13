@@ -4,6 +4,8 @@
 
 --set-visibility records the human's answer to VISIBILITY_NOT_SET (projects set up before Trio 4.8.0).
 It only fills in a missing choice; changing it later is the human's own command (config.py visibility).
+A schema migration of trio.yaml is applied and committed on dev on its own (SETTINGS_UPGRADED in the report);
+--apply-migration is still accepted and changes nothing.
 """
 from __future__ import annotations
 
@@ -159,13 +161,10 @@ def main():
     if code == 4:
         print("\n".join(rep + ["STOP: " + m for m in msgs]))
         return 4
-    if code == 3:
-        if a.apply_migration:
-            migrate.apply(root)
-            rep.append("Applied migration: " + "; ".join(msgs))
-        else:
-            print("\n".join(rep + ["MIGRATION_NEEDED (show the human, then rerun with --apply-migration):"] + msgs))
-            return 3
+    if code == 3:  # applied on its own and committed on dev; the human sees it in the report
+        migrate.apply(root)
+        rep.append("SETTINGS_UPGRADED: " + "; ".join(msgs))
+        cfg = T.load_config(root)
 
     # permission mode and model (recorded by the hooks for this session)
     hs = T.read_json(T.agents_dir(root) / "runtime" / "hookstate" / f"{a.session_id}.json", {}) or {}

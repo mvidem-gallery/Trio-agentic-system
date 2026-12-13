@@ -32,7 +32,13 @@ main  ← you only (a PR, or a local merge on your yes)
   commit instead, set `git.prompt_commits: all` in `.agents/trio.yaml`.
 - Architect then offers the release: in local-only projects it
   asks "Merge `dev` into `main`?" and merges on your yes; with a GitHub remote it offers to open the `dev` → `main` PR.
-  Merging into `main` is always your decision.
+  Merging into `main` is your decision. To have local-only projects merge `dev` into `main` after every finished
+  prompt without asking, set `git.release: auto` in `.agents/trio.yaml` (default `ask`). The secret scan still runs,
+  and if it stops the merge Trio asks as before.
+- Architect keeps `.agents/trio.yaml` up to date itself: ownership of product folders, paths, test commands, limits,
+  models and dispatch settings are updated with `config.py update` and committed on `dev` as you, and Architect
+  mentions each change. Visibility, branch names, the remote, `git.release` and the human-owned paths stay yours.
+  Upgrades of `trio.yaml` to a new plugin's format are applied by `/trio:start` itself.
 - Hotfixes you commit on `main` are merged into `dev` automatically at the next `/trio:start`.
 - Architect can run git itself (commit, merge, rebase, branches, worktrees, push) on everything except `main`. During a
   merge it may edit the conflicted files.

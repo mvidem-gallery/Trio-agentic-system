@@ -37,7 +37,7 @@ Commands below use `python`. If `python` is not found or is Python 2, run the sa
    | :-- | :-- | :-- |
    | `NOT_A_TRIO_PROJECT` | 1 | Tell the human to run `/trio:init`, then stop. |
    | `VISIBILITY_NOT_SET` | 6 | The project was set up before Trio 4.8.0. Ask the human: is it **private** (only for them, no extra rules) or **public** (published on public GitHub: no secrets or personal data in commits)? Rerun with `--set-visibility <answer>`. Never choose it yourself. |
-   | `MIGRATION_NEEDED` | 3 | Show the listed changes. On the human's yes, rerun with `--apply-migration`. |
+   | `SETTINGS_UPGRADED: ...` | 0 | The plugin upgraded `.agents/trio.yaml` to its new format and committed it on `dev`. Mention it in one line under **Changes** in the startup message. No question. |
    | `STOP: ...` (plugin older than the project) | 4 | Show the reason, then stop. |
    | `STOP: Trio commits with your own git identity ...` | 5 | Show the two `git config --global` commands it prints and stop. Never set `user.name` / `user.email` yourself: the human runs them, then `/trio:start` again. |
    | `PERMISSION MODE is '...'` | 0 | Give the human the restart command it prints, and explain that worker runs and merges would otherwise stop for approval. Continue only if they want to. |
@@ -88,6 +88,9 @@ digests are rebuilt.
 Reply **yes** to continue it, or **park** to keep it open and start something else.
 
 🔴 **Action needed**: <release offer exactly as release-info words it>
+
+**Changes**
+Trio settings upgraded to the new format and committed on `dev`.   (only when SETTINGS_UPGRADED)
 
 **Queue**
 <n> prompt(s). Next: <first entry, shortened>

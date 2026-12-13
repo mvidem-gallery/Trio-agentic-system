@@ -1,5 +1,26 @@
 # Changelog
 
+## 4.11.0 (2026-12-13): settings and releases without manual steps
+
+- Architect keeps `.agents/trio.yaml` up to date itself. New `config.py update --json <file> [--message ...]`
+  validates the change, commits it on `dev` as the human, prints the diff and deletes the scratch JSON file under
+  `.agents/runtime/`. It covers ownership of the roles, `paths`, `commands`, `limits`, `models`, `dispatch` and
+  `git.prompt_commits`. Architect uses it after the folder structure is approved and whenever a folder, a test
+  command or a worker's question needs it, and names each change in its next message. No more
+  `! python config.py apply` for these.
+- The human's settings stay the human's: `security`, the branch names, `git.remote`, `git.release`, `worktrees`,
+  `ownership.human`, `schema_version` and `plugin_min_version`. `update` refuses them (exit 3) and Architect proposes
+  them as before (`propose` / `apply`). `update` also refuses while the human has uncommitted edits in `trio.yaml`,
+  and workers cannot run it (the script and the shell guard both refuse).
+- Migrations of `trio.yaml` are applied by `/trio:start` on its own and committed on `dev`; the preflight prints
+  `SETTINGS_UPGRADED` instead of stopping with `MIGRATION_NEEDED`. `--apply-migration` is still accepted.
+- New setting `git.release`: `ask` (default, also when the key is missing) keeps the "Merge `dev` into `main`?"
+  question. `auto` makes `close-prompt` in local-only projects merge `dev` into `main` right after the prompt's merge,
+  with the secret scan; if anything stops it, Trio asks as before. With a GitHub remote Trio still only offers the PR.
+  Only the human sets it. Added to the schema, the default `trio.yaml` and its comments.
+- Tests: Architect's update (diff, commit, identity, scratch file, no-op), refused human settings, workers refused,
+  uncommitted human edits kept, migrations applied and committed, and the automatic release.
+
 ## 4.10.0 (2026-12-07): fewer commits per prompt
 
 - A finished prompt now reaches `dev` as about 3 to 6 commits instead of every step each role committed.

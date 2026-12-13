@@ -112,6 +112,8 @@ def check(who, cfg, command: str, cwd: str | None) -> str | None:
 
     if re.search(r"config\.py[\"']?\s+apply\b", flat):
         return "only the human applies trio.yaml changes (they run it themselves with a leading !)."
+    if re.search(r"config\.py[\"']?\s+update\b", flat) and who.is_worker:
+        return "only Architect updates trio.yaml; ask for the change in a question draft (protocol §9)."
     if re.search(r"config\.py[\"']?\s+visibility\b", flat):
         return "only the human changes the project's visibility (they run it themselves with a leading !)."
     if re.search(r"security\.py[\"']?\s+gitignore\s+--write\b", flat) and who.is_worker:

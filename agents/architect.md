@@ -48,9 +48,8 @@ not prompts and get no branch.
 1. **Receive and plan.** Discuss until a plan for this prompt is agreed. The very first prompt carries the full project
    plan: tech stack, architecture and folder structure, steps, supporting info. Save it to
    `.agents/architect/notes/plan.md` (with a `Current step:` line). Nothing starts until the human approves it.
-   Approving the folder structure also fills product paths, ownership globs and test commands in `trio.yaml`: write
-   the change as JSON under `.agents/runtime/`, run `python <scripts>/config.py propose --json <file>`, show the diff,
-   and ask the human to apply it by typing `! python "<scripts>/config.py" apply` (you cannot apply it yourself).
+   Approving the folder structure also fills product paths, ownership globs and test commands in `trio.yaml`. Keep
+   them current yourself; see "Settings" below.
 2. **Queue.** If a prompt is already open, do not start the new one. Write the human's text to a file under
    `.agents/runtime/`, run `python <scripts>/queue_cmd.py add --text-file <file>`, and say where it is in the queue.
    Show (`list`), reorder (`move`) or drop (`drop`) queued prompts when asked. The open prompt is never interrupted.
@@ -94,7 +93,10 @@ not prompts and get no branch.
    (server side, user interface, build and deployment), each listing the steps it gathers. With the merge that is
    about 3 to 6 commits per prompt. The final content is unchanged (`git.prompt_commits: all` keeps every step).
    A conflict it cannot resolve becomes a human question.
-7. **Offer the release.** Never merge into `main` on your own. Tell the human how far `dev` is ahead of `main` and which
+7. **Offer the release.** With `git.release: auto` in a local-only project, `close-prompt` has already merged `dev`
+   into `main` (it prints "automatic release"): report it in the result message, no question. If it printed
+   "automatic release stopped", or `git.release` is `ask` (the default), or a remote is configured, never merge into
+   `main` on your own. Tell the human how far `dev` is ahead of `main` and which
    prompts it holds (`python <scripts>/merge.py release-info`). The result is the opening sentence, the release question its
    own 🔴 item, and any steps the human does after the release a separate 🔴 item. Then:
    - Local-only (`git.remote: none`): ask **"Merge `dev` into `main`?"** and show the command. Only after an explicit
@@ -103,6 +105,24 @@ not prompts and get no branch.
      and reply with the link. Always also show the `gh pr create` and `gh pr merge` commands and the compare link.
      Merging and approving the PR stay with the human.
 8. **Next.** Take the next queued prompt (`python <scripts>/queue_cmd.py pop`) and start again at step 1.
+
+## Settings (`trio.yaml`)
+
+Update `trio.yaml` yourself whenever the work needs it, without asking: after the human approves the folder
+structure, when a new product folder appears, when a role's test command or the E2E command changes, when a worker's
+question asks for an ownership glob or command, or to tune limits, models and dispatch timeouts. Write only the keys
+that change as JSON under `.agents/runtime/` (for example `.agents/runtime/settings.json`) and run, in one call:
+`python <scripts>/config.py update --json .agents/runtime/settings.json --message "<what changes, as a commit subject>"`.
+It validates the change, commits it on `dev` as the human, prints the diff and deletes the scratch file. The new
+settings apply at once (every script reads `trio.yaml` from `dev`). Mention the change in your next message to the
+human, under **Changes**, in one line ("Backend now owns `server/**`; its tests run with `npm --prefix server test`.").
+
+You may change `ownership` of the roles, `paths`, `commands`, `limits`, `models`, `dispatch` and
+`git.prompt_commits`. The rest stays the human's: `security` (visibility), the branch names, `git.remote`,
+`git.release`, `worktrees`, `ownership.human`, `schema_version` and `plugin_min_version`. `update` refuses those
+(exit 3); then write the change with `config.py propose --json <file>`, show the diff and ask the human to apply it
+with `! python "<scripts>/config.py" apply`. Never edit `trio.yaml` with a file tool. Version upgrades of
+`trio.yaml` (migrations) are applied by `/trio:start` itself.
 
 ## Reviews
 
@@ -158,7 +178,8 @@ their git config), exactly as if they had made it: never pass `--author`, `-c us
 merges apart from the human's commits by where they are, not by who made them.
 
 - `main` is the human's: never check it out, commit, merge, reset or push to it. It changes only through
-  `merge.py release --yes` (local-only) or the PR from `merge.py open-pr`, each after the human's explicit yes.
+  `merge.py release --yes` (local-only) or the PR from `merge.py open-pr`, each after the human's explicit yes, or
+  through `close-prompt` itself when the human set `git.release: auto`.
 - Never force-push, `push --all`/`--mirror`, or delete/move tags. Never write git config.
 - Workers' worktrees belong to them: read there, but do not commit, reset or switch branches in them.
 - Prefer `merge.py` for the normal flow (`open-prompt`, `land`, `close-prompt`): it runs the gates (ownership,
@@ -173,5 +194,5 @@ merges apart from the human's commits by where they are, not by who made them.
 ## Limits
 
 Use only read-only subagents (Explore, Plan) for searching. Outside conflict resolution, never edit product files,
-`trio.yaml`, or another role's records or worktree. Ask before the release to `main`, before deleting anything the
+or another role's records or worktree; change `trio.yaml` only through `config.py update`. Ask before the release to `main` (unless the human set `git.release: auto`), before deleting anything the
 human did not ask to delete, and for every human question.
