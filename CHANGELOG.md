@@ -1,5 +1,28 @@
 # Changelog
 
+## 4.12.0 (2026-12-14): workers split their tasks into subtasks
+
+- Backend, Frontend and architect-ops split the task Architect gives them into subtasks when that is reasonable:
+  two or more deliverables, more than one module or layer, a big change mixed with other work, or clearly more than
+  one commit. A single focused change is not split. New protocol section 12 says how.
+- The plan is a tracked record in the worker's own folder: `.agents/<backend|frontend|ops>/subtasks.yaml`, one entry
+  per task (`run`, `prompt`, `branch`, `title`) with 2 to 8 subtasks, each with a `done_when` check and a status
+  (`todo`, `doing`, `done`, `skipped`, `blocked`). New schema `schemas/subtasks.schema.json`, format in
+  `references/records.md`, empty file in the `.agents/` template (older projects get it when a worker first plans).
+- Workers commit the plan first, then do one subtask at a time: implement, check `done_when`, run the covering tests,
+  mark it `done` in the same commit. Plans stay true: new subtasks are added at the end, unneeded ones are `skipped`
+  and waiting ones `blocked`, each with a one-line note. Subtasks never get their own branches and never run in
+  parallel; workers still never start subagents.
+- The Stop hook checks `subtasks.yaml` (schema, at most 8 subtasks, unique ids, one `doing` at a time, notes on
+  `skipped` and `blocked`) and refuses a `DONE` exit while a subtask of the prompt is still open.
+- The dispatcher adds the progress to the run record and the result line (`DONE (5/5 subtasks done)`). Worker digests
+  list unfinished subtasks from earlier runs to continue first; the Architect digest and `/trio:status` list them per
+  role, and Architect writes briefs as outcomes and acceptance criteria and reports progress at that level.
+- Role prompts: the worker steps now include planning and working through subtasks. Backend and Frontend no longer
+  mention the old `<type>(<scope>): <summary>` commit format, which contradicted protocol §2.
+- Tests: record rules, progress for new and continued runs, the Stop hook's `DONE` check, digests and status, and the
+  role prompt and protocol text.
+
 ## 4.11.0 (2026-12-13): settings and releases without manual steps
 
 - Architect keeps `.agents/trio.yaml` up to date itself. New `config.py update --json <file> [--message ...]`

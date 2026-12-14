@@ -43,7 +43,13 @@ def main():
     out.append("\n" + buf.getvalue().strip())
     out.append("\nWorker runs (latest):")
     runs = D.last_runs(root, None, 10)
-    out += [f"  - {r.get('run_id')} {r.get('role')}: {r.get('state')}" for r in runs] or ["  - none"]
+    out += [f"  - {r.get('run_id')} {r.get('role')}: {r.get('state')}{D._progress(r)}" for r in runs] or ["  - none"]
+    if prompt:
+        n = T.prompt_number(root, prompt)
+        subs = [(r, t) for r in T.WORKERS
+                for t in R.open_tasks(R.subtasks_at(root, R.best_ref_for_role(root, cfg, r), r), n)]
+        out.append("Unfinished subtasks:" + ("".join(f"\n  - {r}: {t['title']} ({t['done']}/{t['total']} done)"
+                                                     for r, t in subs) or " none"))
     reviews = R.reviews_at(root, prompt or dev)
     out.append("\nUnreviewed changes (cap %s):" % cfg["limits"]["unreviewed_cap"])
     for r in T.WORKERS:

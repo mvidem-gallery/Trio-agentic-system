@@ -18,6 +18,34 @@ changes:
     why_safe: null         # required for medium
 ```
 
+## subtasks.yaml
+
+A worker that splits its task (protocol §12) adds one entry to its own `subtasks.yaml` before writing code
+(projects set up before 4.12.0 have no such file yet: create it with this shape).
+
+```yaml
+tasks:
+  - run: 2026-12-14T10-55-00-backend-ab12   # your run id (session context / TRIO_RUN_ID)
+    prompt: "0007"
+    branch: feat/orders-api
+    title: orders API                       # the task in a few words
+    subtasks:                               # 2 to 8, in dependency order
+      - id: 1
+        title: Add the orders table and migration
+        done_when: migration applies on an empty database; model tests pass
+        status: done                        # todo | doing | done | skipped | blocked
+        change: be-0042                     # the registered change it belongs to, if any
+        note: null                          # required for skipped and blocked
+      - id: 2
+        title: Add GET /orders with paging
+        done_when: contract tests for GET /orders pass
+        status: doing
+      - id: 3
+        title: Add POST /orders validation errors
+        done_when: invalid bodies return the documented 422 error
+        status: todo
+```
+
 ## Exit signal (exit.json)
 
 Every worker run ends by writing `<worktree>/.agents/runtime/exit.json` (git-ignored) with a clean working tree

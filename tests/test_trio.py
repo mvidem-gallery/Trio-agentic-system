@@ -1231,5 +1231,168 @@ class SkillTextTests(unittest.TestCase):
             self.assertIn(needle, txt)
 
 
+PLAN = {"tasks": [{"run": "run-1", "prompt": "0001", "branch": "feat/orders-list", "title": "orders list",
+                   "subtasks": [
+                       {"id": 1, "title": "Add the orders table", "done_when": "migration applies", "status": "done",
+                        "change": "be-0001", "note": None},
+                       {"id": 2, "title": "Add GET /orders", "done_when": "contract tests pass", "status": "doing"},
+                       {"id": 3, "title": "Add paging", "done_when": "paging tests pass", "status": "todo"}]}]}
+
+
+class SubtaskTests(unittest.TestCase):
+    """4.12.0: workers split a task into subtasks in their own subtasks.yaml and work through them one at a time."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="trio-subtasks-"))
+        self.root = self.tmp / "proj"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.name", "Human")
+        git(self.root, "config", "user.email", "human@example.com")
+        (self.root / "README.md").write_text("hello\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "init")
+        cfgj = self.tmp / "cfg.json"
+        cfgj.write_text(json.dumps({"ownership": {
+            "backend": [".agents/backend/**", ".agents/contracts/**", "server/**"],
+            "frontend": [".agents/frontend/**", "web/**"]}}))
+        r = run([PY, str(SCRIPTS / "init_project.py"), "--config-json", str(cfgj), "--switch-root",
+                 "--visibility", "private"], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.cfg = T.load_config(self.root)
+
+    def tearDown(self):
+        def onerr(f, p, e):
+            os.chmod(p, 0o700)
+            f(p)
+        shutil.rmtree(self.tmp, onerror=onerr)
+
+    def plan(self, **changes):
+        d = json.loads(json.dumps(PLAN))
+        for sid, fields in changes.items():
+            d["tasks"][0]["subtasks"][int(sid[1:]) - 1].update(fields)
+        return d
+
+    def test_templates_and_schema(self):
+        for role in T.WORKERS:
+            f = T.PLUGIN_ROOT / "templates" / "agents" / T.ROLE_RECORD_DIR[role] / "subtasks.yaml"
+            self.assertEqual(R.parse_subtasks(f.read_text("utf-8")), ([], []), role)
+            self.assertTrue((self.root / ".agents" / T.ROLE_RECORD_DIR[role] / "subtasks.yaml").is_file(), role)
+            self.assertEqual(T.owner_of(self.cfg, f".agents/{T.ROLE_RECORD_DIR[role]}/subtasks.yaml"), role)
+        tasks, errs = R.parse_subtasks(T.yaml_dump(PLAN))
+        self.assertEqual(errs, [])
+        self.assertEqual(R.task_progress(tasks[0])["done"], 1)
+        self.assertEqual(R.parse_subtasks(None), ([], []))
+
+    def test_rules(self):
+        def errs(d):
+            return " | ".join(R.parse_subtasks(T.yaml_dump(d))[1])
+        self.assertIn("is not one of", errs(self.plan(s3={"status": "later"})))
+        self.assertIn("missing required 'done_when'", errs({"tasks": [{"run": "r", "prompt": "1", "title": "t",
+                                                                       "subtasks": [{"id": 1, "title": "x", "status": "todo"}]}]}))
+        self.assertIn("needs a one-line note", errs(self.plan(s3={"status": "skipped"})))
+        self.assertIn("needs a one-line note", errs(self.plan(s3={"status": "blocked", "note": " "})))
+        self.assertEqual(errs(self.plan(s3={"status": "skipped", "note": "paging moved to the next prompt"})), "")
+        self.assertIn("only one subtask may be 'doing'", errs(self.plan(s3={"status": "doing"})))
+        self.assertIn("unique", errs(self.plan(s3={"id": 2})))
+        big = self.plan()
+        big["tasks"][0]["subtasks"] = [{"id": i, "title": f"s{i}", "done_when": "x", "status": "todo"} for i in range(1, 10)]
+        self.assertIn("8 or fewer", errs(big))
+        empty = self.plan()
+        empty["tasks"][0]["subtasks"] = []
+        self.assertIn("at least 1", errs(empty))
+        self.assertIn("not valid YAML", R.parse_subtasks("tasks:\n    - x\n  y: 1\n")[1][0])
+
+    def test_progress_for_a_run(self):
+        tasks = R.parse_subtasks(T.yaml_dump(PLAN))[0]
+        p = R.run_progress(tasks, "run-1")
+        self.assertEqual((p["done"], p["total"]), (1, 3))
+        self.assertEqual(p["open"], ["2. Add GET /orders [doing]", "3. Add paging [todo]"])
+        # a re-dispatched run that continues the prompt's plan reports it too
+        self.assertEqual(R.run_progress(tasks, "run-2", "0001")["total"], 3)
+        self.assertIsNone(R.run_progress(tasks, "run-2", "0002"))
+        self.assertIsNone(R.run_progress([], "run-1", "0001"))
+        self.assertEqual(dispatch.subtask_note(p), " (1/3 subtasks done)")
+        self.assertEqual(dispatch.subtask_note(None), "")
+        self.assertEqual([t["title"] for t in R.open_tasks(tasks, "0001")], ["orders list"])
+        self.assertEqual(R.open_tasks(tasks, "0002"), [])
+        self.assertEqual(D._progress({"subtasks": p}), " (1/3 subtasks)")
+        self.assertEqual(D._progress({}), "")
+
+    def _worker_on_branch(self):
+        root, cfg = self.root, self.cfg
+        body = T.runtime_dir(root) / "prompt.md"
+        body.write_text("## Original prompt\nx\n\n## Plan\ny\n", "utf-8")
+        r = run([PY, str(SCRIPTS / "merge.py"), "open-prompt", "Add orders list", "--record", str(body)], root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        prompt = T.open_prompt(root, cfg)
+        wt, branch = dispatch.prepare_branch(root, cfg, "backend", "orders list", prompt, "0001", T.git_config_env(cfg))
+        return wt, branch
+
+    def test_stop_hook_requires_finished_subtasks_for_done(self):
+        import validate_exit
+        wt, branch = self._worker_on_branch()
+        rec = wt / ".agents/backend/subtasks.yaml"
+        exit_file = wt / ".agents/runtime/exit.json"
+        exit_file.parent.mkdir(parents=True, exist_ok=True)
+
+        def stop(state, plan):
+            rec.write_text(T.yaml_dump(plan), "utf-8")
+            git(wt, "add", ".")
+            git(wt, "commit", "-q", "--allow-empty", "-m", "Plan the orders list work")
+            T.write_json(exit_file, {"role": "backend", "run_id": "run-1", "state": state, "prompt_id": "0001",
+                                     "branch": branch, "summary": "x"})
+            return " | ".join(validate_exit.problems(wt, "backend"))
+
+        self.assertIn("still has open subtasks", stop("DONE", self.plan()))
+        self.assertIn("2. Add GET /orders [doing]", stop("DONE", self.plan()))
+        self.assertEqual(stop("AWAITING_REVIEW", self.plan()), "")
+        self.assertIn("needs a one-line note", stop("AWAITING_REVIEW", self.plan(s3={"status": "skipped"})))
+        self.assertEqual(stop("DONE", self.plan(s2={"status": "done"}, s3={"status": "skipped", "note": "not needed"})), "")
+        # open subtasks of another prompt do not hold back this prompt's DONE
+        other = self.plan()
+        other["tasks"][0]["prompt"] = "0000"
+        self.assertEqual(stop("DONE", other), "")
+        # no plan at all (a single focused change) is fine
+        self.assertEqual(stop("DONE", {"tasks": []}), "")
+
+    def test_digests_and_status_show_unfinished_subtasks(self):
+        wt, branch = self._worker_on_branch()
+        (wt / ".agents/backend/subtasks.yaml").write_text(T.yaml_dump(self.plan()), "utf-8")
+        git(wt, "add", ".")
+        git(wt, "commit", "-q", "-m", "Plan the orders list work")
+        runs = T.runtime_dir(self.root) / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        T.write_json(runs / "run-1.json", {"run_id": "run-1", "role": "backend", "state": "AWAITING_REVIEW",
+                                            "next": "Add GET /orders", "subtasks": {"done": 1, "total": 3, "open": []}})
+        be = D.build(self.root, self.cfg, "backend")
+        self.assertIn("## Your unfinished subtasks", be)
+        self.assertIn("- orders list (1/3 done, planned in run run-1)", be)
+        self.assertIn("  - 3. Add paging [todo]", be)
+        self.assertIn("AWAITING_REVIEW (1/3 subtasks)", be)
+        fe = D.build(self.root, self.cfg, "frontend")
+        self.assertIn("## Your unfinished subtasks (continue these first, or mark them skipped with a note)\n- none", fe)
+        arch = D.build(self.root, self.cfg, "architect")
+        self.assertIn("## Unfinished subtasks per role", arch)
+        self.assertIn("- backend: orders list (1/3 done); open: 2. Add GET /orders [doing]; 3. Add paging [todo]", arch)
+        r = run([PY, str(SCRIPTS / "status.py")], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("backend: AWAITING_REVIEW (1/3 subtasks)", r.stdout)
+        self.assertIn("- backend: orders list (1/3 done)", r.stdout)
+
+    def test_role_prompts_and_protocol_describe_subtasks(self):
+        import session_context
+        txt = session_context.protocol_text()
+        self.assertIn("## 12. Subtasks (workers)", txt)
+        self.assertIn("## subtasks.yaml", txt)
+        self.assertIn("done_when:", txt)
+        for name, folder in (("backend", "backend"), ("frontend", "frontend"), ("architect-ops", "ops")):
+            body = (T.PLUGIN_ROOT / "agents" / f"{name}.md").read_text("utf-8")
+            self.assertIn("protocol §12", body, name)
+            self.assertIn(f".agents/{folder}/subtasks.yaml", body, name)
+            self.assertNotIn("<type>(<scope>)", body, name)
+        self.assertIn("subtasks", (T.PLUGIN_ROOT / "agents" / "architect.md").read_text("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

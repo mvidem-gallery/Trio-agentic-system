@@ -1,7 +1,8 @@
 """Stop hook (spec §4.3, §4.5).
 
 Workers only: the run may stop only when <worktree>/.agents/runtime/exit.json
-validates against exit.schema.json and the working tree is clean.
+validates against exit.schema.json, the role's subtasks.yaml (if any) is well formed,
+a DONE exit leaves no open subtask of the prompt, and the working tree is clean.
 Otherwise exit 2 with the reason, so the worker continues. After three failed
 attempts it writes a FAILED exit itself and lets the run stop, to avoid an
 endless loop.
@@ -15,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trio_lib as T  # noqa: E402
 import trio_role  # noqa: E402
+import records as R  # noqa: E402
 
 MAX_ATTEMPTS = 3
 
@@ -32,6 +34,14 @@ def problems(worktree: Path, role: str) -> list[str]:
         rid = os.environ.get("TRIO_RUN_ID")
         if rid and data.get("run_id") not in (None, rid):
             errs.append(f"exit.json run_id must be '{rid}'")
+    tasks, sub_errs = R.subtasks_in(worktree, role)
+    errs += sub_errs
+    if data is not None and data.get("state") == "DONE":
+        prompt = data.get("prompt_id") or os.environ.get("TRIO_PROMPT_ID")
+        for t in R.open_tasks(tasks, prompt):
+            errs.append(f"state DONE but task '{t['title']}' still has open subtasks ({'; '.join(t['open'])}). "
+                        "Finish them, mark the ones no longer needed 'skipped' with a note, or exit with the state "
+                        "that fits (AWAITING_REVIEW, BLOCKED_HUMAN, ...)")
     try:
         dirty = T.git_out(worktree, "status", "--porcelain")
     except Exception as e:

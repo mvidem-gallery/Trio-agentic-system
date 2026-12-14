@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trio_lib as T  # noqa: E402
 import build_digests  # noqa: E402
+import records as R  # noqa: E402
 
 
 def find_claude() -> str | None:
@@ -183,6 +184,13 @@ def log_tail(log: Path, n=20) -> str:
                 if c.get("type") == "text":
                     texts.append(c["text"][:300])
     return "\n".join(texts[-n:])
+
+
+def subtask_note(prog: dict | None) -> str:
+    """' (3/5 subtasks done)' for the result line, or '' when the worker did not split its task."""
+    if not prog:
+        return ""
+    return f" ({prog['done']}/{prog['total']} subtasks done)"
 
 
 def worker_branch_name(prompt: str, title: str, role: str) -> str:
@@ -356,8 +364,11 @@ def main(argv=None):
               "synthetic": True}
     status.update(ex)
     status.update(ended=T.now_iso(), process_exit=rc, log=str(log), worktree=str(wt))
+    prog = R.run_progress(R.subtasks_in(wt, role)[0], run_id, num)
+    if prog:
+        status["subtasks"] = prog
     T.write_json(runs / f"{run_id}.json", status)
-    print(f"[trio] {run_id} {role} {ex['state']}: {str(ex.get('summary', ''))[:300]}")
+    print(f"[trio] {run_id} {role} {ex['state']}{subtask_note(prog)}: {str(ex.get('summary', ''))[:300]}")
     return 0
 
 

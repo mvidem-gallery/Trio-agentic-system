@@ -60,6 +60,11 @@ def last_runs(root, role=None, n=8) -> list[dict]:
     return runs[-n:]
 
 
+def _progress(run: dict) -> str:
+    p = run.get("subtasks")
+    return f" ({p.get('done')}/{p.get('total')} subtasks)" if isinstance(p, dict) and p.get("total") else ""
+
+
 def build(root, cfg, role) -> str:
     dev = cfg["git"]["dev_branch"]
     prompt = T.open_prompt(root, cfg)
@@ -109,7 +114,15 @@ def build(root, cfg, role) -> str:
         wbs = T.work_branches(root, cfg)
         lines += [f"- branch {b}" for b in wbs] or ["- no work branches"]
         for run in last_runs(root):
-            lines.append(f"- run {run.get('run_id')} {run.get('role')}: {run.get('state')}: {str(run.get('summary', ''))[:160]}")
+            lines.append(f"- run {run.get('run_id')} {run.get('role')}: {run.get('state')}{_progress(run)}: "
+                         f"{str(run.get('summary', ''))[:160]}")
+        lines.append("## Unfinished subtasks per role")
+        sub_lines = []
+        for r in T.WORKERS:
+            for t in R.open_tasks(R.subtasks_at(root, R.best_ref_for_role(root, cfg, r), r),
+                                  T.prompt_number(root, prompt) if prompt else None):
+                sub_lines.append(f"- {r}: {t['title']} ({t['done']}/{t['total']} done); open: {'; '.join(t['open'])}")
+        lines += sub_lines or ["- none"]
         q = R.queue(root)
         lines.append(f"## Prompt queue ({len(q)})")
         lines += [f"{i + 1}. {str(e.get('text', ''))[:120]}" for i, e in enumerate(q)] or ["- empty"]
@@ -138,11 +151,19 @@ def build(root, cfg, role) -> str:
                 lines.append("- none")
         if role == "frontend":
             lines.append(f"**approved_contract_sha:** {reviews.get('approved_contract_sha') or 'none yet'}")
+        lines.append("## Your unfinished subtasks (continue these first, or mark them skipped with a note)")
+        ot = R.open_tasks(R.subtasks_at(root, ref, role))
+        for t in ot:
+            lines.append(f"- {t['title']} ({t['done']}/{t['total']} done, planned in run {t['run']})")
+            lines += [f"  - {o}" for o in t["open"]]
+        if not ot:
+            lines.append("- none")
         wb = T.work_branches(root, cfg, role=role)
         lines.append("## Your open work branches")
         lines += [f"- {b}" for b in wb] or ["- none"]
         for run in last_runs(root, role, 3):
-            lines.append(f"- last run {run.get('run_id')}: {run.get('state')}: {str(run.get('next', ''))[:160]}")
+            lines.append(f"- last run {run.get('run_id')}: {run.get('state')}{_progress(run)}: "
+                         f"{str(run.get('next', ''))[:160]}")
     lines.append("")
     lines.append("Open full files with `git show <ref>:<path>` or read them in your worktree.")
     return "\n".join(lines) + "\n"

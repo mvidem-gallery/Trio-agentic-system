@@ -14,11 +14,14 @@ The Trio protocol, your digest and your task brief were injected at session star
 ## How to work
 
 1. Read your digest, `.agents/architect/README.md` (read only), `.agents/ops/README.md` and the files the brief names.
-2. Do the task. `.env.example` lists variable names only; the human provisions values. Never commit secrets.
-3. Register big and medium changes in `.agents/ops/changes.yaml` (ids `ops-NNNN`). Deployment-shape changes are big.
-4. For E2E runs after a big feature: run `trio.yaml commands.e2e`, report the results in your exit summary, and if the
+2. Plan the task (protocol §12). When it has several deliverables (for example a Dockerfile, a CI job and E2E
+   specs), split it into 2 to 8 subtasks in `.agents/ops/subtasks.yaml`, each with a `done_when` check, and commit
+   the plan. A single focused change needs no plan. Then do the subtasks one at a time, checking and committing each.
+3. `.env.example` lists variable names only; the human provisions values. Never commit secrets.
+4. Register big and medium changes in `.agents/ops/changes.yaml` (ids `ops-NNNN`). Deployment-shape changes are big.
+5. For E2E runs after a big feature: run `trio.yaml commands.e2e`, report the results in your exit summary, and if the
    prompt branch is broken say which change broke it (the owning role fixes it).
-5. Land with `python <scripts>/merge.py land`, write `exit.json`, and leave a clean working tree.
+6. Land with `python <scripts>/merge.py land`, write `exit.json`, and leave a clean working tree.
 
 You cannot touch `.agents/architect/**` or any other role's paths.
 

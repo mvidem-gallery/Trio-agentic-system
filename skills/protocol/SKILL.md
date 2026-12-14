@@ -154,6 +154,7 @@ Code and passing tests beat notes. If a test encodes the same wrong assumption, 
 - On a new dispatch, check `notes/` and `changes.yaml` for unfinished entries: finish them or mark them `abandoned`
   with a one-line reason.
 - Workers never spawn subagents and never message other sessions. All coordination goes through tracked records.
+  A worker that splits its task works through the subtasks itself, one after another (§12).
 
 ## 11. Public projects
 
@@ -176,7 +177,38 @@ A public project is published on public GitHub, so every commit is public foreve
   Only the human can allow it, in `.agents/security/allowlist.txt` on `dev`.
 - A real secret that reached a pushed branch is a 🔴 human question: it must be rotated, not just deleted.
 
+## 12. Subtasks (workers)
+
+Architect gives you one task per run. When it is reasonable, split it into subtasks before you write code, so the
+work goes in clear, checked steps and the next run knows exactly where you stopped.
+
+**Split** when the task has two or more deliverables, touches more than one module or layer (schema, logic, API,
+UI state, views, tests, infra), mixes a big change with other work, or will clearly take more than one commit.
+**Do not split** a single focused change: one fix, one file, one small test. Then just do it; no plan entry.
+
+1. **Plan.** Read the brief, your digest and the code it touches first. Add one entry to your own
+   `subtasks.yaml` (format: [records](references/records.md)): `run` is your run id, `prompt`, `branch`, a short
+   `title`, and 2 to 8 subtasks. Each subtask has one outcome, a `done_when` check you can actually run or see
+   (a test, a command, a file that exists), and the order follows the dependencies. Put a contract or other big
+   change first when the rest depends on it. Commit the plan ("Plan the orders API work").
+2. **One at a time.** Set exactly one subtask to `doing`, do only that, then check its `done_when` and run the tests
+   that cover it. Fix what you broke before moving on. Set it to `done` (with `change: be-0042` when it belongs to a
+   registered change) in the same commit as the work. Every finished subtask ends with a commit.
+3. **Keep the plan true.** Found more work? Add a subtask at the end. One no longer needed? Set it to `skipped`
+   with a one-line `note`. Waiting on a human question or a ruling? `blocked` with a note naming it, and continue
+   with subtasks that do not depend on it. Never delete or renumber subtasks.
+4. **Big changes.** When a subtask produces a big change, land or exit `AWAITING_REVIEW` as §3 says once it is
+   ready; the subtasks after it stay `todo` and the next run continues them.
+5. **Exit.** `DONE` only when every subtask of the prompt in your `subtasks.yaml` is `done` or `skipped`; the Stop
+   hook refuses otherwise. Any other state is fine with open subtasks: say in `next` which one comes next.
+   The dispatcher reports your progress ("3/5 subtasks done") to Architect.
+6. **Next run.** Your digest lists unfinished subtasks from earlier runs. Continue them before new work, or mark
+   them `skipped` with a note when the new brief replaces them.
+
+Subtasks stay inside your task, branch, worktree and paths. They never create branches of their own, never change
+another role's work, and never run in parallel.
+
 ## Related
 
-- Record templates: [records](references/records.md) (`changes.yaml`, `exit.json`, corrections).
+- Record templates: [records](references/records.md) (`changes.yaml`, `subtasks.yaml`, `exit.json`, corrections).
 - How Architect writes to the human: the [messages](../messages/SKILL.md) skill (skills/messages).

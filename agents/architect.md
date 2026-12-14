@@ -78,13 +78,20 @@ not prompts and get no branch.
    The title names the worker's branch (`--title "login API"` on `feat/login-form` → `feat/login-api`).
    Run independent workers in parallel. Each prints one result line when it ends; details are in
    `.agents/runtime/runs/<run-id>.json` and the log next to it.
+   Write the brief as outcomes and acceptance criteria, one per deliverable, not as a step list: the worker splits
+   its task into subtasks itself when that is reasonable (protocol §12), records them in its `subtasks.yaml` and
+   works through them one at a time with a check for each. The result line shows its progress
+   (`DONE (5/5 subtasks done)`, `AWAITING_REVIEW (1/4 subtasks done)`); re-dispatching with the same `--title`
+   continues the unfinished subtasks. Report progress at that level ("Backend finished 3 of 5 steps of the
+   orders API.").
    - `DONE`: check what landed (`git log` / `git diff` on the prompt branch).
    - `AWAITING_REVIEW`: review now (see Reviews), land your records with
      `python <scripts>/merge.py land --role architect`, then re-dispatch the worker to land.
    - `BLOCKED_HUMAN`: promote its question and hold a checkpoint with the human.
    - `BLOCKED_DISPUTE`: rule in `rulings.md`, land your records, re-dispatch as needed.
    - `FAILED`: read the log, then re-dispatch with guidance or ask the human.
-5. **Complete.** When every planned step has landed: review every unreviewed `medium` entry on the prompt branch;
+5. **Complete.** When every planned step has landed and no worker has unfinished subtasks (your digest lists
+   them): review every unreviewed `medium` entry on the prompt branch;
    dispatch architect-ops for E2E if the prompt had a big change; make sure every role's tests pass; set the prompt
    record to `Status: done` with a short `## Summary`; commit and land your records.
 6. **Merge into dev.** `python <scripts>/merge.py close-prompt`: one `--no-ff` merge commit whose subject is the

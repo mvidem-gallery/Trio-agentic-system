@@ -62,6 +62,81 @@ def changes_at(root, ref, role) -> list[dict]:
     return [c for c in (d.get("changes") or []) if isinstance(c, dict)]
 
 
+SUBTASK_OPEN = ("todo", "doing", "blocked")
+SUBTASK_LIMIT = 8
+
+
+def parse_subtasks(text: str | None) -> tuple[list[dict], list[str]]:
+    """The tasks of a subtasks.yaml text and the problems found in it (schema plus the rules of protocol §12)."""
+    if text is None or not text.strip():
+        return [], []
+    try:
+        d = T.yaml_load(text)
+    except T.YamlError as e:
+        return [], [f"subtasks.yaml is not valid YAML: {e}"]
+    if d is None:
+        return [], []
+    errs = [f"subtasks.yaml {e}" for e in T.validate(d, T.load_schema("subtasks"))]
+    tasks = [t for t in ((d.get("tasks") if isinstance(d, dict) else None) or []) if isinstance(t, dict)]
+    for i, t in enumerate(tasks):
+        subs = [s for s in (t.get("subtasks") or []) if isinstance(s, dict)]
+        if len(subs) > SUBTASK_LIMIT:
+            errs.append(f"subtasks.yaml task '{t.get('title')}': {len(subs)} subtasks; keep it to {SUBTASK_LIMIT} or fewer "
+                        "(a bigger task is a question for Architect)")
+        ids = [s.get("id") for s in subs]
+        if len(set(map(str, ids))) != len(ids):
+            errs.append(f"subtasks.yaml task '{t.get('title')}': subtask ids must be unique")
+        doing = [s for s in subs if s.get("status") == "doing"]
+        if len(doing) > 1:
+            errs.append(f"subtasks.yaml task '{t.get('title')}': only one subtask may be 'doing' at a time")
+        for s in subs:
+            if s.get("status") in ("skipped", "blocked") and not str(s.get("note") or "").strip():
+                errs.append(f"subtasks.yaml task '{t.get('title')}' subtask {s.get('id')}: "
+                            f"'{s.get('status')}' needs a one-line note saying why")
+    return tasks, errs
+
+
+def subtasks_at(root, ref, role) -> list[dict]:
+    return parse_subtasks(T.show_file(root, ref, f".agents/{T.ROLE_RECORD_DIR[role]}/subtasks.yaml"))[0]
+
+
+def subtasks_in(worktree, role) -> tuple[list[dict], list[str]]:
+    f = Path(worktree) / ".agents" / T.ROLE_RECORD_DIR[role] / "subtasks.yaml"
+    return parse_subtasks(f.read_text("utf-8") if f.is_file() else None)
+
+
+def task_progress(task: dict) -> dict:
+    subs = [s for s in (task.get("subtasks") or []) if isinstance(s, dict)]
+    done = [s for s in subs if s.get("status") in ("done", "skipped")]
+    return {"title": task.get("title"), "run": task.get("run"), "done": len(done), "total": len(subs),
+            "open": [f"{s.get('id')}. {s.get('title')} [{s.get('status')}]" for s in subs
+                     if s.get("status") in SUBTASK_OPEN]}
+
+
+def open_tasks(tasks: list[dict], prompt=None) -> list[dict]:
+    """Progress of the tasks that still have unfinished subtasks (of one prompt when given)."""
+    out = []
+    for t in tasks:
+        if prompt is not None and str(t.get("prompt")) != str(prompt):
+            continue
+        p = task_progress(t)
+        if p["open"]:
+            out.append(p)
+    return out
+
+
+def run_progress(tasks: list[dict], run_id: str, prompt=None) -> dict | None:
+    """Subtask progress to report for a run: the tasks it planned, else the open tasks of its prompt it continued."""
+    mine = [t for t in tasks if t.get("run") == run_id]
+    if not mine and prompt is not None:
+        mine = [t for t in tasks if str(t.get("prompt")) == str(prompt)]
+    if not mine:
+        return None
+    ps = [task_progress(t) for t in mine]
+    return {"done": sum(p["done"] for p in ps), "total": sum(p["total"] for p in ps),
+            "open": [o for p in ps for o in p["open"]]}
+
+
 def reviews_at(root, ref) -> dict:
     d = yaml_at(root, ref, ".agents/architect/reviews.yaml", {}) or {}
     d.setdefault("reviews", {})

@@ -20,6 +20,13 @@ main  ← you only (a PR, or a local merge on your yes)
 - You give Architect a development prompt. Architect plans it with you, opens a branch named after the change
   (`feat/login-form`, `fix/login-redirect`) from `dev`, and
   dispatches workers in the background. Each worker works in its own worktree on its own branch.
+- Workers split a task into subtasks when that is reasonable: a task with several deliverables or layers (say a
+  migration, two endpoints and their tests) becomes 2 to 8 steps in the worker's own `.agents/<role>/subtasks.yaml`,
+  each with a "done when" check. The worker does them one at a time, checks and commits each, and keeps the plan
+  true (new steps added, unneeded ones skipped with a reason). A single focused change is not split. Architect sees
+  the progress on every result ("3/5 subtasks done"), the next run continues unfinished steps, and a worker cannot
+  finish with `DONE` while a step of the prompt is still open. Steps run one after another inside the worker's own
+  branch and worktree; workers still never start subagents.
 - Work lands in the prompt branch only through `merge.py`, which checks path ownership, auto-promotes risky changes
   to `big`, enforces the review gate (big changes need a `reviewed-ok` pinned to a patch-id) and the unreviewed cap,
   and runs the role's tests.
@@ -116,7 +123,7 @@ For development, load it straight from a checkout: `claude --plugin-dir C:\path\
 .claude-plugin/plugin.json      manifest (+ marketplace.json for installing from this repo)
 agents/                         architect, backend, frontend, architect-ops role prompts
 skills/                         init, start, status, version, delete, protocol (shared rules), messages (reply format); the last two are not commands
-skills/protocol/references/     records.md: changes.yaml, exit.json and corrections templates
+skills/protocol/references/     records.md: changes.yaml, subtasks.yaml, exit.json and corrections templates
 hooks/hooks.json                SessionStart, PreToolUse (ownership, shell, tools), Stop (exit check)
 scripts/                        all logic, Python standard library only
   trio_lib.py  trio_role.py     shared helpers (mini YAML, schema validation, git), role resolution
@@ -127,7 +134,7 @@ scripts/                        all logic, Python standard library only
   build_digests.py  patch_id.py  migrate.py  scan_tools.py  config.py  queue_cmd.py
   security.py                   private/public visibility, secret and personal-data scan, .gitignore lines
   init_project.py  start.py  status.py  version.py  delete_project.py
-schemas/                        trio.yaml, exit.json, changes.yaml, reviews.yaml
+schemas/                        trio.yaml, exit.json, changes.yaml, subtasks.yaml, reviews.yaml
 templates/agents/               the .agents/ skeleton /trio:init copies
 templates/ci/trio.yml           phase-2 CI stub (not used in v1)
 tests/                          python -m unittest discover -s tests
